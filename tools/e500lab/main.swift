@@ -1,0 +1,297 @@
+// E500 Lab — наш софт для браслета E500 (протокол Veepoo по BLE, без приложения производителя).
+//
+// Команды:  scan [сек] · info · hr [сек] · spo2 [сек] · hrv [сек] · steps · battery
+// Флаги:    --id <UUID>   подключиться к конкретному устройству (иначе — ближайший «E500»)
+//           --out <файл>  сохранить сессию в JSON (для импорта в кабинет)
+//
+// Безопасность: инструмент отправляет только белый список команд (авторизация с PIN 0000 и
+// синхронизация времени, батарея, шаги, замеры пульса/SpO2/HRV). Команды прошивки (OAD/DFU A2),
+// канал обновления JieLi (AE00/AE01) и любые настройки устройства заблокированы в коде.
+import CoreBluetooth
+import Foundation
+
+setvbuf(stdout, nil, _IONBF, 0)
+
+let SVC = CBUUID(string: "F0080001-0451-4000-B000-000000000000")
+let NOTIFY = CBUUID(string: "F0080002-0451-4000-B000-000000000000")
+let WRITE = CBUUID(string: "F0080003-0451-4000-B000-000000000000")
+let ALLOWED: Set<UInt8> = [0xA1, 0xA0, 0xA8, 0xD0, 0x80, 0x89]   // всё остальное отправлять нельзя
+
+func hex(_ d: Data) -> String { d.map { String(format: "%02x", $0) }.joined() }
+func now() -> String { ISO8601DateFormatter.string(from: Date(), timeZone: .current, formatOptions: [.withInternetDateTime, .withFractionalSeconds]) }
+
+struct Args {
+    var cmd = "info"
+    var seconds: Double = 30
+    var id: UUID?
+    var out: String?
+    init() {
+        var a = Array(CommandLine.arguments.dropFirst())
+        if let i = a.firstIndex(of: "--id"), i + 1 < a.count { id = UUID(uuidString: a[i + 1]); a.removeSubrange(i...i + 1) }
+        if let i = a.firstIndex(of: "--out"), i + 1 < a.count { out = a[i + 1]; a.removeSubrange(i...i + 1) }
+        if let c = a.first { cmd = c }
+        if a.count > 1, let s = Double(a[1]) { seconds = s }
+        if cmd == "scan" && a.count < 2 { seconds = 12 }
+    }
+}
+
+final class Lab: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
+    let args = Args()
+    var central: CBCentralManager!
+    var target: CBPeripheral?
+    var writeChar: CBCharacteristic?
+    var best: (p: CBPeripheral, rssi: Int)?
+    var seen: [UUID: (name: String, rssi: Int, adv: [String: Any])] = [:]
+    var session: [String: Any] = ["tool": "e500lab", "version": 1]
+    var events: [[String: Any]] = []
+    var readings: [[String: Any]] = []
+    var authed = false
+    var stage = "init"
+
+    override init() {
+        super.init()
+        session["command"] = args.cmd
+        session["started"] = now()
+        central = CBCentralManager(delegate: self, queue: nil)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 40) { [weak self] in
+            guard let self, self.central.state != .poweredOn else { return }
+            self.fail("Bluetooth недоступен (state=\(self.central.state.rawValue)). Разрешите доступ: Системные настройки → Конфиденциальность и безопасность → Bluetooth → E500 Lab")
+        }
+    }
+
+    func log(_ type: String, _ fields: [String: Any] = [:]) {
+        var e = fields; e["t"] = now(); e["type"] = type
+        events.append(e)
+        if let d = try? JSONSerialization.data(withJSONObject: e, options: [.sortedKeys]), let s = String(data: d, encoding: .utf8) { print(s) }
+    }
+
+    func fail(_ msg: String) { log("error", ["message": msg]); finish(code: 1) }
+
+    func finish(code: Int32 = 0) {
+        if let p = target, p.state == .connected {
+            stopMeasurement()
+            central.cancelPeripheralConnection(p)
+        }
+        session["finished"] = now()
+        session["events"] = events
+        session["readings"] = readings
+        if let path = args.out, let d = try? JSONSerialization.data(withJSONObject: session, options: [.prettyPrinted, .sortedKeys]) {
+            try? d.write(to: URL(fileURLWithPath: path))
+            print("сессия сохранена: \(path)")
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { exit(code) }
+    }
+
+    // MARK: central
+
+    func centralManagerDidUpdateState(_ c: CBCentralManager) {
+        switch c.state {
+        case .poweredOn:
+            if let id = args.id, let p = c.retrievePeripherals(withIdentifiers: [id]).first, args.cmd != "scan" {
+                log("connecting", ["id": id.uuidString, "via": "known-id"]); connect(p); return
+            }
+            log("scan_start", ["seconds": args.cmd == "scan" ? args.seconds : 10])
+            c.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
+            let wait = args.cmd == "scan" ? args.seconds : 10
+            DispatchQueue.main.asyncAfter(deadline: .now() + wait) { self.scanDone() }
+        case .unauthorized: fail("нет разрешения на Bluetooth: Системные настройки → Конфиденциальность и безопасность → Bluetooth → включите E500 Lab")
+        case .poweredOff: fail("Bluetooth выключен")
+        case .unsupported: fail("Bluetooth LE не поддерживается")
+        default: break
+        }
+    }
+
+    func centralManager(_ c: CBCentralManager, didDiscover p: CBPeripheral, advertisementData adv: [String: Any], rssi: NSNumber) {
+        let name = (adv[CBAdvertisementDataLocalNameKey] as? String) ?? p.name ?? ""
+        seen[p.identifier] = (name, rssi.intValue, adv)
+        let match = args.id.map { $0 == p.identifier } ?? name.uppercased().hasPrefix("E500")
+        if match, rssi.intValue < 0, best == nil || rssi.intValue > best!.rssi { best = (p, rssi.intValue) }
+        if match && args.cmd != "scan" && args.id != nil { scanDone() }
+    }
+
+    func scanDone() {
+        guard central.isScanning else { return }
+        central.stopScan()
+        if args.cmd == "scan" {
+            for (id, v) in seen.sorted(by: { $0.value.rssi > $1.value.rssi }) {
+                var f: [String: Any] = ["id": id.uuidString, "name": v.name, "rssi": v.rssi]
+                if let s = v.adv[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID] { f["services"] = s.map { $0.uuidString } }
+                if let m = v.adv[CBAdvertisementDataManufacturerDataKey] as? Data { f["mfg"] = hex(m) }
+                log("device", f)
+            }
+            log("scan_done", ["count": seen.count, "e500": best.map { $0.p.identifier.uuidString } ?? NSNull()])
+            finish(); return
+        }
+        guard let b = best else { fail("браслет E500 не найден рядом. Он включён и не подключён к телефону (GBand)?"); return }
+        log("connecting", ["id": b.p.identifier.uuidString, "rssi": b.rssi])
+        connect(b.p)
+    }
+
+    func connect(_ p: CBPeripheral) {
+        target = p; p.delegate = self
+        session["device_id"] = p.identifier.uuidString
+        central.connect(p, options: nil)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15) { if p.state != .connected { self.fail("не удалось подключиться за 15 с") } }
+    }
+
+    func centralManager(_ c: CBCentralManager, didConnect p: CBPeripheral) {
+        log("connected", ["name": p.name ?? ""])
+        p.discoverServices([SVC])
+    }
+
+    func centralManager(_ c: CBCentralManager, didFailToConnect p: CBPeripheral, error: Error?) { fail("ошибка подключения: \(error?.localizedDescription ?? "?")") }
+
+    func centralManager(_ c: CBCentralManager, didDisconnectPeripheral p: CBPeripheral, error: Error?) {
+        if stage != "done" { log("disconnected", ["error": error?.localizedDescription ?? ""]) }
+    }
+
+    // MARK: peripheral
+
+    func peripheral(_ p: CBPeripheral, didDiscoverServices error: Error?) {
+        guard let s = p.services?.first(where: { $0.uuid == SVC }) else { fail("на устройстве нет сервиса Veepoo F0080001"); return }
+        p.discoverCharacteristics([NOTIFY, WRITE], for: s)
+    }
+
+    func peripheral(_ p: CBPeripheral, didDiscoverCharacteristicsFor s: CBService, error: Error?) {
+        writeChar = s.characteristics?.first { $0.uuid == WRITE }
+        guard let n = s.characteristics?.first(where: { $0.uuid == NOTIFY }), writeChar != nil else { fail("нет характеристик F0080002/F0080003"); return }
+        p.setNotifyValue(true, for: n)
+    }
+
+    func peripheral(_ p: CBPeripheral, didUpdateNotificationStateFor ch: CBCharacteristic, error: Error?) {
+        if let error { fail("подписка на уведомления: \(error.localizedDescription)"); return }
+        authorize()
+    }
+
+    func send(_ bytes: [UInt8], _ purpose: String) {
+        guard let first = bytes.first, ALLOWED.contains(first), let p = target, let w = writeChar else {
+            log("blocked", ["purpose": purpose, "hex": hex(Data(bytes))]); return
+        }
+        let d = Data(bytes)
+        p.writeValue(d, for: w, type: w.properties.contains(.write) ? .withResponse : .withoutResponse)
+        log("tx", ["purpose": purpose, "hex": hex(d)])
+    }
+
+    func authorize() {
+        stage = "auth"
+        let cal = Calendar.current, d = Date()
+        let c = cal.dateComponents([.year, .month, .day, .hour, .minute, .second], from: d)
+        let tz = TimeZone.current.secondsFromGMT(for: d) / 900
+        var b = [UInt8](repeating: 0, count: 20)
+        b[0] = 0xA1                                  // PIN 0000 в байтах 1–2, режим проверки — байт 3 = 0
+        b[4] = UInt8((c.year! >> 8) & 0xFF); b[5] = UInt8(c.year! & 0xFF)
+        b[6] = UInt8(c.month!); b[7] = UInt8(c.day!); b[8] = UInt8(c.hour!); b[9] = UInt8(c.minute!); b[10] = UInt8(c.second!)
+        b[11] = 1; b[12] = 1; b[13] = UInt8(truncatingIfNeeded: tz)
+        send(b, "auth_pin_0000_and_sync_time")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { if !self.authed { self.fail("браслет не принял авторизацию с PIN 0000 — возможно, он привязан к телефону (GBand) или PIN изменён") } }
+    }
+
+    func peripheral(_ p: CBPeripheral, didWriteValueFor ch: CBCharacteristic, error: Error?) {
+        if let error { log("write_error", ["message": error.localizedDescription]) }
+    }
+
+    func peripheral(_ p: CBPeripheral, didUpdateValueFor ch: CBCharacteristic, error: Error?) {
+        guard let v = ch.value, let h = v.first else { return }
+        let b = [UInt8](v)
+        switch h {
+        case 0xA1 where b.count >= 10:
+            let status = Int(b[3])
+            var f: [String: Any] = ["hex": hex(v), "status": status, "device_number": Int(b[4]) << 8 | Int(b[5]),
+                                    "firmware": String(format: "%02x.%02x.%02x", b[6], b[7], b[8])]
+            if b.count >= 18 { f["mac"] = (0..<6).map { String(format: "%02X", b[12 + $0]) }.joined(separator: ":") }
+            log("auth", f)
+            if (status == 1 || status == 6) && !authed { authed = true; session["device"] = f; run() }
+        case 0xA7, 0xAD, 0xB8:
+            log("function_packet", ["hex": hex(v)])
+            var fp = (session["function_packets"] as? [String]) ?? []; fp.append(hex(v)); session["function_packets"] = fp
+        case 0xA0 where b.count >= 8:
+            let r: [String: Any] = ["kind": "battery", "percent": Int(b[6]), "percent_supported": b[5] == 1, "level": Int(b[4]), "state": Int(b[3]), "low": b[7] == 2]
+            reading(r, raw: v)
+            if args.cmd == "battery" || args.cmd == "info" { next() }
+        case 0xA8 where b.count >= 6:
+            var steps = 0
+            if b[5] == 0 { let s = UInt32(b[1]) << 24 | UInt32(b[2]) << 16 | UInt32(b[3]) << 8 | UInt32(b[4]); steps = s == 0xFFFF_FFFF ? 0 : Int(s) }
+            reading(["kind": "steps", "steps": steps], raw: v)
+            if args.cmd == "steps" || args.cmd == "info" { next() }
+        case 0xD0:
+            let bpm = b.count > 1 ? Int(b[1]) : 0, st = b.count > 5 ? Int(b[5]) : 0
+            if st != 0 && st != 2 && st != 3 { log("hr_busy", ["hex": hex(v)]) }
+            else if bpm == 1 || bpm == 2 { log("hr_not_worn", ["hex": hex(v), "hint": "наденьте браслет плотнее, датчиком к коже"]) }
+            else if (30...210).contains(bpm) { reading(["kind": "hr", "bpm": bpm], raw: v) }
+            else { log("hr_wait", ["hex": hex(v)]) }
+        case 0x80 where b.count >= 4:
+            let value = Int(b[3]), checking = b.count > 4 && (b[4] == 1 || b[4] == 2)
+            if b[1] == 0 { log("spo2_unsupported", ["hex": hex(v)]); next(); return }
+            if value == 1 { log("spo2_not_worn", ["hex": hex(v)]) }
+            else if checking { log("spo2_progress", ["progress": b.count > 5 ? Int(b[5]) : 0, "hex": hex(v)]) }
+            else if (70...100).contains(value) {
+                var r: [String: Any] = ["kind": "spo2", "percent": value]
+                if b.count >= 8, b[6] == 6 { r["bpm"] = Int(b[7]) }
+                reading(r, raw: v)
+            } else { log("spo2_wait", ["hex": hex(v)]) }
+        case 0x89 where b.count >= 5 && b[1] == 7:
+            if b[2] == 1 {
+                switch b[3] {
+                case 0: reading(["kind": "hrv", "ms": Int(b[4])], raw: v)
+                case 4: log("hrv_not_worn", ["hex": hex(v)])
+                case 2: log("hrv_low_battery", ["hex": hex(v)])
+                default: log("hrv_busy", ["hex": hex(v)])
+                }
+            } else if b[2] == 2 { log("hrv_stopped") }
+        default:
+            log("rx", ["hex": hex(v)])
+        }
+    }
+
+    func reading(_ r: [String: Any], raw: Data) {
+        var x = r; x["t"] = now(); x["hex"] = hex(raw)
+        readings.append(x)
+        log("reading", x)
+    }
+
+    // MARK: сценарии
+
+    var queue: [() -> Void] = []
+    func next() { if queue.isEmpty { stage = "done"; finish() } else { queue.removeFirst()() } }
+
+    func measure(_ start: [UInt8], _ name: String) {
+        stage = name
+        send(start, "start_\(name)")
+        DispatchQueue.main.asyncAfter(deadline: .now() + args.seconds) { self.stopMeasurement(); self.next() }
+    }
+
+    func stopMeasurement() {
+        switch stage {
+        case "hr": send([0xD0, 0x00], "stop_hr")
+        case "spo2": send([0x80, 0x02, 0x02], "stop_spo2")
+        case "hrv": var b = [UInt8](repeating: 0, count: 20); b[0] = 0x89; b[1] = 7; b[2] = 2; send(b, "stop_hrv")
+        default: break
+        }
+        if ["hr", "spo2", "hrv"].contains(stage) { stage = "between" }
+    }
+
+    func run() {
+        var hrStart = [UInt8](repeating: 0, count: 20); hrStart[0] = 0xD0; hrStart[1] = 1
+        var hrvStart = [UInt8](repeating: 0, count: 20); hrvStart[0] = 0x89; hrvStart[1] = 7; hrvStart[2] = 1
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {   // даём браслету отправить пакеты возможностей
+            switch self.args.cmd {
+            case "battery": self.send([0xA0, 0x00], "battery")
+            case "steps": self.send([0xA8, 0x00], "steps")
+            case "info":
+                self.queue = [{ self.send([0xA8, 0x00], "steps") }]
+                self.send([0xA0, 0x00], "battery")
+            case "hr": self.measure(hrStart, "hr")
+            case "spo2": self.measure([0x80, 0x01, 0x02], "spo2")
+            case "hrv": self.measure(hrvStart, "hrv")
+            default: self.fail("неизвестная команда \(self.args.cmd)")
+            }
+        }
+    }
+}
+
+let lab = Lab()
+signal(SIGINT, SIG_IGN)
+let sig = DispatchSource.makeSignalSource(signal: SIGINT, queue: .main)
+sig.setEventHandler { lab.log("interrupted"); lab.finish() }
+sig.resume()
+withExtendedLifetime(lab) { RunLoop.main.run() }

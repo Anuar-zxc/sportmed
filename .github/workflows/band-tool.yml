@@ -1,0 +1,25 @@
+name: E500 Lab
+
+on:
+  push:
+    paths: ['tools/e500lab/**', '.github/workflows/band-tool.yml']
+  pull_request:
+    paths: ['tools/e500lab/**', '.github/workflows/band-tool.yml']
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Сборка утилиты браслета (macOS)
+    runs-on: macos-15
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: tools/e500lab
+    steps:
+      - uses: actions/checkout@v4
+      - name: Сборка
+        run: ./build.sh
+      - name: Только разрешённые команды
+        run: |
+          grep -q 'ALLOWED: Set<UInt8> = \[0xA1, 0xA0, 0xA8, 0xD0, 0x80, 0x89\]' main.swift
+          ! grep -nE '0xA2|AE01|AE00' main.swift | grep -v '^.*//' 

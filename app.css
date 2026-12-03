@@ -771,3 +771,32 @@ body.has-welcome { overflow: hidden; }
 .tech-details > summary:focus-visible { outline: 2px solid var(--violet-strong); outline-offset: 2px; }
 .tech-body { padding: 20px; display: flex; flex-direction: column; gap: 18px; background: var(--bg-tint, var(--bg)); border-radius: 0 0 var(--r-l) var(--r-l); }
 .tech-body > .grid { margin: 0; }
+
+/* ---------- Браслет E500 ---------- */
+.band-kinds { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.band-kind { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 14px; border-radius: 14px; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); font: inherit; text-align: left; cursor: pointer; transition: border-color .2s, background-color .2s, transform .2s; }
+.band-kind b { font-size: 15px; }
+.band-kind span { font-size: 12.5px; line-height: 1.35; color: var(--muted); }
+.band-kind .icon-sm { color: var(--violet); }
+.band-kind:hover:not(:disabled) { border-color: var(--violet-line); transform: translateY(-1px); }
+.band-kind:focus-visible { outline: 2px solid var(--violet); outline-offset: 2px; }
+.band-kind:disabled { cursor: not-allowed; opacity: .55; }
+.band-kind[aria-pressed="true"] { border-color: var(--violet); background: var(--violet-soft); opacity: 1; }
+.band-live { display: grid; gap: 10px; padding: 16px; border-radius: 16px; background: var(--panel-2); border: 1px solid var(--line); }
+.band-live-num { display: flex; align-items: baseline; gap: 8px; }
+.band-live-num b { font-size: 52px; line-height: 1; font-weight: 700; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
+.band-live-num span { font-size: 15px; color: var(--muted); }
+.band-live-meta { display: flex; justify-content: space-between; font-size: 13px; color: var(--muted); }
+.band-bar { height: 4px; border-radius: 4px; background: var(--line); overflow: hidden; }
+.band-bar i { display: block; height: 100%; background: var(--violet); transform-origin: 0 50%; transform: scaleX(0); transition: transform 1s linear; }
+.band-spark { width: 100%; height: 56px; color: var(--red, #e5533d); }
+.band-live .btn { justify-self: start; }
+.band-hint { margin: 0; min-height: 1.4em; font-size: 13.5px; color: var(--text-2); }
+.band-save { display: grid; gap: 6px; }
+.band-save .label { font-size: 13px; font-weight: 600; color: var(--text-2); }
+.band-log { margin: 0; padding-left: 0; list-style: none; display: grid; gap: 4px; font-size: 12.5px; max-height: 280px; overflow: auto; }
+.band-log code { font-family: var(--mono, ui-monospace, monospace); font-size: 12px; word-break: break-all; }
+.band-log-wrap > summary { list-style: none; }
+.band-log-wrap > summary::-webkit-details-marker { display: none; }
+@media (max-width: 640px) { .band-kinds { grid-template-columns: minmax(0, 1fr); } .band-live-num b { font-size: 44px; } }
+@media (prefers-reduced-motion: reduce) { .band-bar i, .band-kind { transition: none; } }

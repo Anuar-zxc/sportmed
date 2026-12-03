@@ -577,6 +577,82 @@ def landing_lead_form(b):
     pg.close()
 
 
+FAKE_E500_JS = r"""
+(() => {
+  // Имитация браслета E500: отвечает теми же пакетами, что настоящий браслет прислал 18.11.2026
+  const H = s => Uint8Array.from(s.match(/../g).map(x => parseInt(x, 16)));
+  const listeners = [];
+  window.__bandTx = [];
+  let hrTimer = null, k = 0;
+  function push(hexs) { const v = H(hexs.padEnd(40, '0')); const dv = new DataView(v.buffer); setTimeout(() => listeners.forEach(f => f({ target: { value: dv } })), 40); }
+  const notify = { addEventListener: (t, f) => listeners.push(f), startNotifications: () => Promise.resolve() };
+  const write = { writeValueWithResponse: (b) => {
+    const x = Array.from(b).map(n => n.toString(16).padStart(2, '0')).join(''); window.__bandTx.push(x);
+    if (b[0] === 0xA1) push('a10000061729007305000001890a2ceafd0c0000');
+    if (b[0] === 0xA0) push('a000000063016301');
+    if (b[0] === 0xA8) push('a800000d0500');
+    if (b[0] === 0xD0 && b[1] === 1) { push('d001'); hrTimer = setInterval(() => push('d0' + (62 + (k++ % 5)).toString(16)), 150); }
+    if (b[0] === 0xD0 && b[1] === 0) clearInterval(hrTimer);
+    return Promise.resolve();
+  } };
+  const svc = { getCharacteristic: (u) => Promise.resolve(u.startsWith('f0080002') ? notify : write) };
+  const dev = { name: 'E500', id: 'fake', addEventListener() {}, gatt: { connected: true, connect() { return Promise.resolve({ getPrimaryService: () => Promise.resolve(svc) }); }, disconnect() { this.connected = false; } } };
+  Object.defineProperty(navigator, 'bluetooth', { value: { requestDevice: (o) => { window.__bandFilter = o; return Promise.resolve(dev); } }, configurable: true });
+})();
+"""
+
+
+@test
+def band_page_web_bluetooth(b):
+    """Браслет: подключение по Web Bluetooth (имитация E500), авторизация, заряд, шаги, замер пульса, сохранение в профиль."""
+    pg = Page(b)
+    pg.ctx.add_init_script(FAKE_E500_JS)
+    create_pilot(pg)
+    pg.go("/app#/band", 300)
+    assert "Браслет E500" in pg.text()
+    assert pg.p.is_disabled('[data-measure="hr"]')
+    pg.p.click("#band-connect")
+    pg.p.wait_for_function("() => document.getElementById('band-status').textContent === 'Подключён'", timeout=8000)
+    pg.p.wait_for_function("() => document.querySelector('[data-b=steps]').textContent !== '—'", timeout=5000)
+    assert pg.text('[data-b="fw"]') == "00.73.05", pg.text('[data-b="fw"]')
+    assert pg.text('[data-b="bat"]') == "99%" and pg.text('[data-b="steps"]').replace(" ", " ") == "3 333"
+    assert "№ 5929 · 89:0A:2C:EA:FD:0C" in pg.text("#band-dev-sub"), pg.text("#band-dev-sub")
+    tx = pg.p.evaluate("window.__bandTx")
+    assert tx[0].startswith("a1000000") and len(tx[0]) == 40, tx
+    assert pg.p.evaluate("window.__bandFilter.optionalServices[0]") == "f0080001-0451-4000-b000-000000000000"
+    # короткий замер пульса через тот же модуль, что и кнопки
+    pg.p.evaluate("() => { window.ASPBand.measure('hr', 2).then(r => { window.__hr = r; }); return 1; }")
+    pg.p.wait_for_function("() => !document.getElementById('band-live').hidden", timeout=3000)
+    pg.p.wait_for_function("() => window.__hr", timeout=6000)
+    r = pg.p.evaluate("window.__hr")
+    assert 62 <= r["value"] <= 66 and r["n"] >= 5, r
+    tx = pg.p.evaluate("window.__bandTx")
+    assert any(x.startswith("d001") for x in tx) and "d000" in tx, tx
+    assert all(x[:2] in ("a1", "a0", "a8", "d0", "80", "89") for x in tx), tx
+    # кнопкой: замер сохраняется в профиль выбранного спортсмена
+    pg.p.evaluate("window.ASPBand.KINDS.hr.seconds = 2")
+    pg.p.click('[data-measure="hr"]')
+    pg.p.wait_for_function("() => document.querySelectorAll('#band-results tbody tr').length >= 2", timeout=8000)
+    assert "Спортсмен A" in pg.text("#band-results")
+    rec = pg.p.evaluate("(() => { const p = JSON.parse(localStorage.getItem('asp_pilot_v1') || 'null') || JSON.parse(Object.keys(localStorage).filter(k => k.includes('pilot')).map(k => localStorage.getItem(k))[0]); const r = Object.values(p.records)[0]; return Object.values(r)[0].band; })()")
+    assert rec and 62 <= rec["hr"] <= 66 and rec["steps"] == 3333 and rec["battery"] == 99, rec
+    pg.go("/app#/twin", 300)
+    assert "Браслет," in pg.text() and "пульс" in pg.text()
+    pg.check_clean()
+    pg.close()
+
+
+@test
+def band_page_without_bluetooth(b):
+    """Без Web Bluetooth (Safari, iPhone): понятное объяснение, кнопка неактивна, ошибок нет."""
+    pg = Page(b)
+    pg.ctx.add_init_script("Object.defineProperty(navigator, 'bluetooth', { value: undefined, configurable: true });")
+    pg.go("/app#/band", 300)
+    assert "Chrome" in pg.text() and pg.p.is_disabled("#band-connect")
+    pg.check_clean()
+    pg.close()
+
+
 @test
 def landing_band_scene(b):
     pg = Page(b).go("/", 800)

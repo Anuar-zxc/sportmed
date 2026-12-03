@@ -99,8 +99,8 @@
   }
   /* Разделы кабинета по ролям: недоступные не показываются в меню, прямой переход ведёт на первый доступный */
   var ROLE_PAGES = {
-    doctor: ['overview', 'athletes', 'twin', 'medical', 'analytics', 'recommendations', 'reports', 'about', 'models', 'settings', 'help'],
-    coach: ['overview', 'athletes', 'twin', 'analytics', 'recommendations', 'reports', 'about', 'models', 'settings', 'help'],
+    doctor: ['overview', 'athletes', 'twin', 'medical', 'band', 'analytics', 'recommendations', 'reports', 'about', 'models', 'settings', 'help'],
+    coach: ['overview', 'athletes', 'twin', 'band', 'analytics', 'recommendations', 'reports', 'about', 'models', 'settings', 'help'],
     psych: ['overview', 'athletes', 'twin', 'recommendations', 'reports', 'about', 'models', 'settings', 'help'],
     admin: ['admin', 'about', 'settings', 'help']
   };
@@ -472,6 +472,7 @@
     athletes: ['Спортсмены', 'Готовность, восстановление и риск каждого спортсмена.'],
     twin: ['Цифровой двойник', 'Все данные одного спортсмена: самочувствие, нагрузка, сон и анализы.'],
     medical: ['Медицинские данные', 'Анализы и показатели носимых устройств.'],
+    band: ['Браслет', 'Браслет E500 по Bluetooth прямо из браузера: пульс, SpO2, HRV, шаги и заряд.'],
     analytics: ['AI-аналитика', 'Ранние сигналы, факторы риска и планировщик нагрузки.'],
     models: ['Как работает ИИ', 'Что умеют прогнозы, насколько им доверять и где их пределы — простыми словами.'],
     recommendations: ['Рекомендации', 'Персональные действия на сегодня. Решение принимает специалист.'],
@@ -1315,7 +1316,7 @@
           (s.status === 'nodata' ? '<div class="note warn">' + icon('alert', 'icon-sm') + '<span>Нет свежих данных с устройства. Показатели появятся после синхронизации; первые 14–28 дней формируется личная норма.</span></div>' : '') +
           '<div class="metric-tiles"><div class="tile"><span>' + icon('activity', 'icon-sm') + 'Готовность</span><b class="' + scoreClass(s.readiness) + '">' + num(s.readiness) + '<small> /100</small></b></div><div class="tile"><span>' + icon('heart', 'icon-sm') + 'Восстановление</span><b class="' + scoreClass(s.recovery) + '">' + num(s.recovery) + '<small> /100</small></b></div><div class="tile"><span>' + icon('shield', 'icon-sm') + 'Риск травмы · 7 дн.</span><b class="' + riskClass(s.rr) + '">' + fmtRisk(s) + '</b><em>' + fmtRR(s.rr) + ' к среднему · модель</em></div></div>' +
           (isPilot()
-            ? '<div class="kv"><div><span>' + icon('sleep', 'icon-sm') + 'Сон</span><b>' + D.fmtHours(s.sleep) + '</b></div><div><span>' + icon('load', 'icon-sm') + 'Нагрузка вчера</span><b>' + (a.days[idx - 1] && a.days[idx - 1].load != null ? num(a.days[idx - 1].load) + ' у.е.' : '—') + '</b></div><div><span>' + icon('activity', 'icon-sm') + 'Самооценка</span><b>' + (s.well && s.well.readiness != null ? s.well.readiness + ' / 10' : '—') + '</b></div><div><span>' + icon('chart', 'icon-sm') + 'ACWR</span><b>' + (s.acwr == null ? '—' : num(s.acwr, 2)) + '</b></div></div>'
+            ? '<div class="kv"><div><span>' + icon('sleep', 'icon-sm') + 'Сон</span><b>' + D.fmtHours(s.sleep) + '</b></div><div><span>' + icon('load', 'icon-sm') + 'Нагрузка вчера</span><b>' + (a.days[idx - 1] && a.days[idx - 1].load != null ? num(a.days[idx - 1].load) + ' у.е.' : '—') + '</b></div><div><span>' + icon('activity', 'icon-sm') + 'Самооценка</span><b>' + (s.well && s.well.readiness != null ? s.well.readiness + ' / 10' : '—') + '</b></div><div><span>' + icon('chart', 'icon-sm') + 'ACWR</span><b>' + (s.acwr == null ? '—' : num(s.acwr, 2)) + '</b></div></div>' + bandLine(a, idx)
             : '<div class="kv"><div><span>' + icon('sleep', 'icon-sm') + 'Сон</span><b>' + D.fmtHours(s.sleep) + '</b></div><div><span>' + icon('heart', 'icon-sm') + 'HRV</span><b>' + (s.hrv == null ? '—' : num(s.hrv) + ' мс') + '</b></div><div><span>' + icon('activity', 'icon-sm') + 'Пульс покоя</span><b>' + (s.rhr == null ? '—' : s.rhr + ' уд/мин') + '</b></div><div><span>' + icon('load', 'icon-sm') + 'ACWR</span><b>' + (s.acwr == null ? '—' : num(s.acwr, 2)) + '</b></div></div>') +
           '<div><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><div><b style="font-size:14.5px">Утренний чек-ин</b><p class="muted" style="margin:2px 0 0;font-size:13px">Самочувствие, сон и вчерашняя тренировка — обновляет прогноз модели. Не является психологической диагностикой.</p></div><span style="display:flex;gap:8px;flex-wrap:wrap">' + (isPilot() && cryptoReady() ? '<button class="btn btn-ghost btn-sm" type="button" data-action="athlete-link" data-id="' + a.id + '">' + icon('link', 'icon-sm') + 'Ссылка для телефона</button>' : '') + '<button class="btn btn-primary btn-sm" type="button" data-action="checkin" data-id="' + a.id + '">' + icon('brain', 'icon-sm') + (isPilot() ? 'Внести за спортсмена' : 'Пройти чек-ин') + '</button></span></div>' +
           '<div class="journal" style="margin-top:10px"><b style="font-size:13.5px;display:block;margin-bottom:4px">Последние наблюдения</b>' + (obs || '<p class="muted" style="margin:6px 0 0;font-size:13.5px">Чек-ин ещё не заполнен.</p>') + '</div></div>' +
@@ -1343,6 +1344,136 @@
   MOUNT.twin = function () {
     var sel = document.getElementById('twin-select');
     if (sel) sel.addEventListener('change', function () { state.twinAthlete = sel.value; save(); go('twin', sel.value); });
+  };
+
+  /* ---------- Браслет E500 (Web Bluetooth) ---------- */
+  var BAND = window.ASPBand;
+  function bandTime(t) { return new Date(t).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', second: '2-digit' }); }
+  RENDER.band = function () {
+    var ok = BAND && BAND.supported();
+    var kinds = [['hr', 'heart', 'Пульс', '30 секунд в покое', 'уд/мин'], ['spo2', 'wave', 'SpO2', '45 секунд, рука неподвижно', '%'], ['hrv', 'activity', 'HRV', '60 секунд сидя, ровное дыхание', 'мс']];
+    var saveBox = isPilot()
+      ? '<div class="band-save"><span class="label">Сохранять замеры в профиль</span>' + athleteSelect('band-athlete', state.bandAthlete || (model.athletes[0] && model.athletes[0].id), 'Спортсмен для замеров браслета') + '</div>'
+      : '<p class="muted" style="margin:0;font-size:13px">В демо-кабинете замеры не сохраняются. Создайте «Мою команду» в настройках, чтобы записывать их в профиль спортсмена.</p>';
+    return pageHead('band') +
+      (ok ? '' : '<div class="note warn" style="margin-bottom:16px">' + icon('alert', 'icon-sm') + '<span>Этот браузер не умеет работать с Bluetooth. Откройте кабинет в <b>Chrome</b> или <b>Edge</b> на компьютере или Android-телефоне. На iPhone браслет подключается через приложение AI Sports.</span></div>') +
+      '<div id="band-root" class="grid g-main-r" style="align-items:start">' +
+        '<section class="panel" aria-labelledby="band-dev-t"><div class="panel-head"><div><h2 id="band-dev-t">Устройство</h2><p id="band-dev-sub">Браслет E500 · Bluetooth LE</p></div><span class="badge mute" id="band-status">Не подключён</span></div>' +
+          '<div class="panel-body" style="display:flex;flex-direction:column;gap:14px">' +
+            '<div class="kv" id="band-kv"><div><span>' + icon('watch', 'icon-sm') + 'Модель</span><b data-b="name">—</b></div><div><span>' + icon('cpu', 'icon-sm') + 'Прошивка</span><b data-b="fw">—</b></div><div><span>' + icon('load', 'icon-sm') + 'Заряд</span><b data-b="bat">—</b></div><div><span>' + icon('activity', 'icon-sm') + 'Шаги сегодня</span><b data-b="steps">—</b></div></div>' +
+            '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
+              '<button class="btn btn-primary" type="button" id="band-connect"' + (ok ? '' : ' disabled') + '>' + icon('link', 'icon-sm') + 'Подключить браслет</button>' +
+              '<button class="btn btn-ghost" type="button" id="band-refresh" hidden>' + icon('refresh', 'icon-sm') + 'Обновить заряд и шаги</button>' +
+              '<button class="btn btn-quiet" type="button" id="band-disconnect" hidden>Отключить</button>' +
+            '</div>' +
+            '<p class="err" id="band-err" role="alert"></p>' +
+            '<div class="note">' + icon('shield', 'icon-sm') + '<span>Кабинет только читает данные: пульс, SpO2, HRV, шаги и заряд. Прошивку и настройки браслета он не меняет. Перед подключением закройте приложение GBand на телефоне — браслет держит одно соединение.</span></div>' +
+          '</div></section>' +
+        '<section class="panel" aria-labelledby="band-m-t"><div class="panel-head"><div><h2 id="band-m-t">Замер</h2><p>Браслет плотно на запястье, датчиком к коже</p></div></div>' +
+          '<div class="panel-body" style="display:flex;flex-direction:column;gap:14px">' +
+            '<div class="band-kinds">' + kinds.map(function (k) { return '<button class="band-kind" type="button" data-measure="' + k[0] + '" disabled>' + icon(k[1], 'icon-sm') + '<b>' + k[2] + '</b><span>' + k[3] + '</span></button>'; }).join('') + '</div>' +
+            '<div class="band-live" id="band-live" hidden><div class="band-live-num"><b data-b="live">—</b><span data-b="unit"></span></div><div class="band-live-meta"><span data-b="mkind"></span><span data-b="left"></span></div>' +
+              '<div class="band-bar" aria-hidden="true"><i data-b="bar"></i></div><canvas class="band-spark" id="band-spark" height="56" aria-hidden="true"></canvas>' +
+              '<button class="btn btn-ghost btn-sm" type="button" id="band-stop">Остановить</button></div>' +
+            '<p class="band-hint" id="band-hint" aria-live="polite"></p>' +
+            saveBox +
+          '</div></section>' +
+      '</div>' +
+      '<section class="panel"><div class="panel-head"><div><h2>Результаты этой сессии</h2><p>Итог замера — медиана устойчивых значений; первые секунды датчик настраивается</p></div></div><div class="panel-body" id="band-results"><div class="empty">' + icon('heart') + 'Пока нет замеров</div></div></section>' +
+      '<details class="panel band-log-wrap"><summary class="panel-head" style="cursor:pointer"><div><h2>Журнал обмена с браслетом</h2><p>Для разработчиков: команды и ответы в шестнадцатеричном виде</p></div></summary><div class="panel-body"><ol class="band-log" id="band-log"></ol></div></details>' +
+      '<div class="note" style="margin-top:4px">' + icon('info', 'icon-sm') + '<span>E500 — потребительский браслет, не медицинское изделие. Его замеры помогают видеть динамику спортсмена, но не заменяют ЭКГ, пульсоксиметр и осмотр врача.</span></div>' +
+      footerStrip();
+  };
+  /* Последний замер браслета за неделю — в профиле спортсмена (режим пилота) */
+  function bandLine(a, idx) {
+    var d = a.days.slice(Math.max(0, idx - 6), idx + 1).reverse().filter(function (x) { return x.band; })[0];
+    if (!d) return '';
+    var b = d.band, parts = [];
+    if (b.hr != null) parts.push('пульс ' + num(b.hr) + ' уд/мин');
+    if (b.spo2 != null) parts.push('SpO2 ' + num(b.spo2) + '%');
+    if (b.hrv != null) parts.push('HRV ' + num(b.hrv) + ' мс');
+    if (b.steps != null) parts.push(num(b.steps) + ' шагов');
+    return '<div class="note">' + icon('watch', 'icon-sm') + '<span><b>Браслет, ' + fmtFull.format(d.date) + ':</b> ' + esc(parts.join(' · ') || 'замер без значений') + '. <a href="#/band">Новый замер</a></span></div>';
+  }
+  var bandUnsub = null;
+  function bandSaveResult(r) {
+    if (!isPilot()) return;
+    var sel = document.getElementById('band-athlete'), aid = (sel && sel.value) || state.bandAthlete || (model.athletes[0] && model.athletes[0].id);
+    var a = aid && byId(aid); if (!a) return;
+    var rec = pilotRec(aid, model.isoOf(new Date(r.t)));
+    var b = rec.band = rec.band || {};
+    b[r.kind] = r.value; b.ts = r.t;
+    var st = BAND.state();
+    if (st.steps != null) b.steps = st.steps;
+    if (st.battery != null) b.battery = st.battery;
+    if (st.device) b.device = 'E500 ' + (st.device.firmware || '');
+    savePilot(); rebuild();
+    r.saved = a.short;
+    toast(r.title + ' ' + num(r.value) + ' ' + r.unit + ' → ' + a.short);
+  }
+  function bandPaint(S) {
+    var root = document.getElementById('band-root'); if (!root) return;
+    var on = S.status === 'connected', busy = !!S.measuring;
+    var st = document.getElementById('band-status');
+    st.textContent = on ? (busy ? 'Идёт замер' : 'Подключён') : S.status === 'connecting' ? 'Подключение…' : 'Не подключён';
+    st.className = 'badge ' + (on ? 'ok' : S.status === 'connecting' ? 'info' : 'mute');
+    function set(k, v) { var el = document.querySelector('[data-b="' + k + '"]'); if (el) el.textContent = v; }
+    var d = S.device || {};
+    set('name', d.name || '—'); set('fw', d.firmware || '—');
+    set('bat', S.battery != null ? S.battery + '%' : '—'); set('steps', S.steps != null ? num(S.steps) : '—');
+    document.getElementById('band-dev-sub').textContent = d.mac ? 'Bluetooth LE · № ' + d.number + ' · ' + d.mac : 'Браслет E500 · Bluetooth LE';
+    var c = document.getElementById('band-connect');
+    c.hidden = on; c.disabled = S.status === 'connecting' || !BAND.supported();
+    document.getElementById('band-disconnect').hidden = !on;
+    document.getElementById('band-refresh').hidden = !on || busy;
+    document.getElementById('band-err').textContent = S.error || '';
+    document.querySelectorAll('[data-measure]').forEach(function (b) { b.disabled = !on || busy; b.setAttribute('aria-pressed', String(!!(S.measuring && S.measuring.kind === b.getAttribute('data-measure')))); });
+    var live = document.getElementById('band-live');
+    live.hidden = !busy;
+    if (busy) {
+      var k = BAND.KINDS[S.measuring.kind], el = (Date.now() - S.measuring.started) / 1000;
+      set('live', S.live != null ? String(S.live) : '…'); set('unit', k.unit);
+      set('mkind', k.title); set('left', 'осталось ' + Math.max(0, Math.ceil(S.measuring.seconds - el)) + ' с');
+      var bar = document.querySelector('[data-b="bar"]'); if (bar) bar.style.transform = 'scaleX(' + Math.min(1, el / S.measuring.seconds).toFixed(3) + ')';
+      var cv = document.getElementById('band-spark');
+      if (cv && cv.getContext) {
+        var w = cv.clientWidth || 300, h = 56, dpr = window.devicePixelRatio || 1;
+        cv.width = w * dpr; cv.height = h * dpr;
+        var g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
+        var v = S.samples.slice(-60);
+        if (v.length > 1) {
+          var lo = Math.min.apply(null, v) - 2, hi = Math.max.apply(null, v) + 2;
+          g.strokeStyle = getComputedStyle(cv).color || '#e5533d'; g.lineWidth = 2; g.beginPath();
+          v.forEach(function (x, i) { var px = i / (v.length - 1) * (w - 4) + 2, py = h - 4 - (x - lo) / (hi - lo) * (h - 8); if (i) g.lineTo(px, py); else g.moveTo(px, py); });
+          g.stroke();
+        }
+      }
+    }
+    document.getElementById('band-hint').textContent = S.hint || '';
+    var res = document.getElementById('band-results');
+    res.innerHTML = S.results.length
+      ? '<div class="table-wrap"><table class="table"><caption class="sr-only">Замеры браслета за эту сессию</caption><thead><tr><th scope="col">Время</th><th scope="col">Замер</th><th scope="col">Итог</th><th scope="col">Диапазон</th><th scope="col">Значений</th><th scope="col">Профиль</th></tr></thead><tbody>' +
+        S.results.map(function (r) { return '<tr style="cursor:default"><td class="num">' + bandTime(r.t) + '</td><td>' + esc(r.title) + '</td><td class="num"><b>' + num(r.value) + '</b> ' + esc(r.unit) + '</td><td class="num">' + num(r.min) + '–' + num(r.max) + '</td><td class="num">' + r.n + '</td><td>' + (r.saved ? '<span class="badge ok plain">' + esc(r.saved) + '</span>' : '<span class="muted">—</span>') + '</td></tr>'; }).join('') + '</tbody></table></div>'
+      : '<div class="empty">' + icon('heart') + 'Пока нет замеров</div>';
+    var log = document.getElementById('band-log');
+    if (log) log.innerHTML = S.log.map(function (l) { return '<li><span class="muted">' + bandTime(l.t) + '</span> ' + l.dir + ' <code>' + esc(l.raw) + '</code> <span class="muted">' + esc(l.what) + '</span></li>'; }).join('');
+  }
+  MOUNT.band = function () {
+    if (!BAND) return;
+    if (bandUnsub) bandUnsub();
+    bandUnsub = BAND.on(bandPaint);
+    bandPaint(BAND.state());
+    var sel = document.getElementById('band-athlete');
+    if (sel) sel.addEventListener('change', function () { state.bandAthlete = sel.value; save(); });
+    document.getElementById('band-connect').addEventListener('click', function () { BAND.connect().catch(function () { /* ошибка показана в карточке */ }); });
+    document.getElementById('band-disconnect').addEventListener('click', function () { BAND.disconnect(); });
+    document.getElementById('band-refresh').addEventListener('click', function () { BAND.refresh().catch(function (e) { toast(e.message); }); });
+    document.getElementById('band-stop').addEventListener('click', function () { BAND.stop(); });
+    document.querySelectorAll('[data-measure]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        BAND.measure(b.getAttribute('data-measure')).then(function (r) { if (r) { bandSaveResult(r); bandPaint(BAND.state()); } }).catch(function (e) { toast(e.message); });
+      });
+    });
   };
 
   /* ---------- Medical ---------- */

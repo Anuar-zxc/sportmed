@@ -1,0 +1,8 @@
+#!/bin/zsh
+# Запуск: ./e500 scan | info | battery | steps | hr 30 | spo2 40 | hrv 60   [--id UUID] [--out файл.json]
+DIR="$(cd "$(dirname "$0")" && pwd)"
+LOG="$(mktemp -t e500)"
+open -W -n --stdout "$LOG" --stderr "$LOG" "$DIR/E500Lab.app" --args "$@" &
+OPENPID=$!
+tail -n +1 -f "$LOG" & TAILPID=$!
+wait $OPENPID; sleep 0.5; kill $TAILPID 2>/dev/null; rm -f "$LOG"

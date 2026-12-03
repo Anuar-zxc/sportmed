@@ -292,6 +292,7 @@
           stress: r.stress != null ? r.stress : null,
           mood: r.mood != null ? r.mood : null
         } : null,
+        band: r && r.band ? r.band : null,
         noteTxt: r && r.note ? String(r.note).slice(0, 300) : null,
         userCheckin: !!hasWell
       });
@@ -356,7 +357,7 @@
       date: d.date, readiness: d.readiness, recovery: d.recovery, risk: d.risk, rr: d.rr, inj: d.inj, injX: d.injX,
       fc: d.fc, well: d.well, userCheckin: !!d.userCheckin,
       hrv: d.hrv, hrvBase: d.hrvBase, sleep: d.sleep, rhr: d.rhr, acwr: d.acwr, hiRatio: d.hiRatio,
-      load: d.load, resp: d.resp, temp: d.temp,
+      load: d.load, resp: d.resp, temp: d.temp, band: d.band || null,
       prevReadiness: prev.readiness, prevRecovery: prev.recovery
     };
     var flags = [];

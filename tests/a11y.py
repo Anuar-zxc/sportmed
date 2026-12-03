@@ -21,7 +21,7 @@ PROFILE = ("try{localStorage.setItem('asp_consent_v1',JSON.stringify({necessary:
            "s.theme='%s';localStorage.setItem('asp_app_v1',JSON.stringify(s))}catch(e){}")
 
 PAGES = ["/", "/privacy", "/terms", "/cookies", "/consent", "/checkin", "/investors", "/science", "/journal", "/journal/hrv", "/journal/overtraining", "/journal/acwr",
-         "/app#/overview", "/app#/athletes", "/app#/twin", "/app#/medical", "/app#/analytics", "/app#/models",
+         "/app#/overview", "/app#/athletes", "/app#/twin", "/app#/medical", "/app#/band", "/app#/analytics", "/app#/models",
          "/app#/recs", "/app#/reports", "/app#/team", "/app#/admin", "/app#/settings"]
 TAGS = ["wcag2a", "wcag2aa", "wcag21aa", "best-practice"]
 
