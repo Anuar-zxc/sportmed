@@ -583,16 +583,18 @@ FAKE_E500_JS = r"""
   const H = s => Uint8Array.from(s.match(/../g).map(x => parseInt(x, 16)));
   const listeners = [];
   window.__bandTx = [];
-  let hrTimer = null, k = 0;
+  let hrTimer = null, spTimer = null, k = 0;
   function push(hexs) { const v = H(hexs.padEnd(40, '0')); const dv = new DataView(v.buffer); setTimeout(() => listeners.forEach(f => f({ target: { value: dv } })), 40); }
   const notify = { addEventListener: (t, f) => listeners.push(f), startNotifications: () => Promise.resolve() };
   const write = { writeValueWithResponse: (b) => {
     const x = Array.from(b).map(n => n.toString(16).padStart(2, '0')).join(''); window.__bandTx.push(x);
-    if (b[0] === 0xA1) push('a10000061729007305000001890a2ceafd0c0000');
+    if (b[0] === 0xA1) ['a701000202020100061401020000000100060301', 'a700030400030000030005010001020b05000102', 'a702000100000105010000000100000401020203', 'a702010000000000000000000001000000000004', 'a10000061729007305000001890a2ceafd0c0000'].forEach(push);
     if (b[0] === 0xA0) push('a000000063016301');
     if (b[0] === 0xA8) push('a800000d0500');
     if (b[0] === 0xD0 && b[1] === 1) { push('d001'); hrTimer = setInterval(() => push('d0' + (62 + (k++ % 5)).toString(16)), 150); }
     if (b[0] === 0xD0 && b[1] === 0) clearInterval(hrTimer);
+    if (b[0] === 0x80 && b[1] === 1) { spTimer = setInterval(() => push('8001006' + (k++ % 2) + '00640000'), 150); }
+    if (b[0] === 0x80 && b[1] === 2) clearInterval(spTimer);
     return Promise.resolve();
   } };
   const svc = { getCharacteristic: (u) => Promise.resolve(u.startsWith('f0080002') ? notify : write) };
@@ -636,12 +638,14 @@ def band_page_web_bluetooth(b):
     assert "Спортсмен A" in pg.text("#band-results")
     rec = pg.p.evaluate("(() => { const p = JSON.parse(localStorage.getItem('asp_pilot_v1') || 'null') || JSON.parse(Object.keys(localStorage).filter(k => k.includes('pilot')).map(k => localStorage.getItem(k))[0]); const r = Object.values(p.records)[0]; return Object.values(r)[0].band; })()")
     assert rec and 62 <= rec["hr"] <= 66 and rec["steps"] == 3333 and rec["battery"] == 99, rec
-    # разовый HRV настоящий E500 молча игнорирует — кабинет должен это понять и выключить кнопку
-    pg.p.evaluate("() => { window.ASPBand.measure('hrv', 3).then(r => { window.__hrv = r === null ? 'none' : r; }); return 1; }")
-    pg.p.wait_for_function("() => window.__hrv", timeout=8000)
-    assert pg.p.evaluate("window.__hrv") == "none"
-    assert "не поддерживает" in pg.text("#band-hint"), pg.text("#band-hint")
+    # E500 по пакету возможностей: 3 дня истории, HRV только ночной — кнопка HRV выключена сразу
+    assert "3 дня" in pg.text("#band-caps") and "разовый замер недоступен" in pg.text("#band-caps"), pg.text("#band-caps")
     assert pg.p.is_disabled('[data-measure="hrv"]') and "не поддерживается" in pg.text('[data-measure="hrv"]')
+    assert "не поддерживает" in pg.p.evaluate("() => window.ASPBand.measure('hrv', 3).then(() => 'ok', e => e.message)")
+    # SpO2 — как у настоящего браслета: 96–97 %
+    pg.p.evaluate("() => { window.ASPBand.measure('spo2', 2).then(r => { window.__sp = r; }); return 1; }")
+    pg.p.wait_for_function("() => window.__sp", timeout=6000)
+    assert pg.p.evaluate("window.__sp.value") in (96, 97)
     assert not pg.p.is_disabled('[data-measure="hr"]')
     pg.go("/app#/twin", 300)
     assert "Браслет," in pg.text() and "пульс" in pg.text()

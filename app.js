@@ -1367,6 +1367,7 @@
               '<button class="btn btn-quiet" type="button" id="band-disconnect" hidden>Отключить</button>' +
             '</div>' +
             '<p class="err" id="band-err" role="alert"></p>' +
+            '<p class="band-hint" id="band-caps" hidden></p>' +
             '<div class="note">' + icon('shield', 'icon-sm') + '<span>Кабинет только читает данные: пульс, SpO2, HRV, шаги и заряд. Прошивку и настройки браслета он не меняет. Перед подключением закройте приложение GBand на телефоне — браслет держит одно соединение.</span></div>' +
           '</div></section>' +
         '<section class="panel" aria-labelledby="band-m-t"><div class="panel-head"><div><h2 id="band-m-t">Замер</h2><p>Браслет плотно на запястье, датчиком к коже</p></div></div>' +
@@ -1422,6 +1423,12 @@
     set('name', d.name || '—'); set('fw', d.firmware || '—');
     set('bat', S.battery != null ? S.battery + '%' : '—'); set('steps', S.steps != null ? num(S.steps) : '—');
     document.getElementById('band-dev-sub').textContent = d.mac ? 'Bluetooth LE · № ' + d.number + ' · ' + d.mac : 'Браслет E500 · Bluetooth LE';
+    var cp = document.getElementById('band-caps');
+    if (cp) {
+      var c2 = on && S.caps;
+      cp.hidden = !c2;
+      if (c2) cp.textContent = 'Браслет хранит ' + (S.caps.days ? S.caps.days + ' ' + plural(S.caps.days, 'день', 'дня', 'дней') : 'несколько дней') + ' истории: пульс, шаги, сон' + (S.caps.hrvAllDay ? ' и HRV' : '') + '. Синхронизируйте его хотя бы раз в ' + Math.max(1, (S.caps.days || 3) - 1) + ' дня, иначе старые дни затрутся.' + (S.caps.hrvOnDemand ? '' : ' HRV эта модель считает сама, по ночам, — разовый замер недоступен.');
+    }
     var c = document.getElementById('band-connect');
     c.hidden = on; c.disabled = S.status === 'connecting' || !BAND.supported();
     document.getElementById('band-disconnect').hidden = !on;

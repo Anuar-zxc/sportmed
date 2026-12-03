@@ -80,6 +80,15 @@
       if (b[3] === 2) return { type: 'lowbattery', kind: 'hrv', raw: raw };
       return { type: 'busy', kind: 'hrv', raw: raw };
     }
+    if (h === 0xA7 && b.length >= 20 && b[19] === 2) {
+      // пакет возможностей №2 (разбор — по SDK Veepoo): память, режим тренировки, тип HRV
+      return { type: 'caps', raw: raw, caps: {
+        days: b[2] || null,                                   // сколько дней истории хранит браслет
+        sport: b[5] !== 0,                                    // режим тренировки
+        hrvAllDay: [3, 4, 6, 7, 8].indexOf(b[8]) > -1,        // HRV за день/ночь в истории
+        hrvOnDemand: b[8] === 7 || b[8] === 8                 // разовый замер HRV по команде
+      } };
+    }
     if (h === 0xA7 || h === 0xAD || h === 0xB8) return { type: 'functions', raw: raw };
     return { type: 'other', raw: raw };
   }
@@ -114,6 +123,7 @@
     var ev = parse(b);
     note('←', ev.raw, ev.type);
     if (ev.type === 'auth' && authWait) { if (ev.ok) { S.device = Object.assign(S.device || {}, { number: ev.deviceNumber, firmware: ev.firmware, mac: ev.mac }); authWait.resolve(ev); } else authWait.reject(new Error('Браслет не принял PIN 0000 (код ' + ev.status + '). Отвяжите его от телефона в приложении GBand и попробуйте снова.')); authWait = null; }
+    else if (ev.type === 'caps') { S.caps = ev.caps; if (!ev.caps.hrvOnDemand) S.unsupported.hrv = true; }
     else if (ev.type === 'battery') S.battery = ev.percent;
     else if (ev.type === 'steps') S.steps = ev.steps;
     else if (S.measuring && ev.kind === S.measuring.kind) {
@@ -143,7 +153,7 @@
     S.error = ''; S.status = 'connecting'; emit();
     return root.navigator.bluetooth.requestDevice({ filters: [{ namePrefix: 'E500' }, { services: [SVC] }], optionalServices: [SVC] })
       .then(function (d) {
-        dev = d; S.device = { name: d.name || 'E500', id: d.id }; S.unsupported = {};
+        dev = d; S.device = { name: d.name || 'E500', id: d.id }; S.unsupported = {}; S.caps = null;
         d.addEventListener('gattserverdisconnected', onGone);
         return d.gatt.connect();
       })
@@ -179,6 +189,7 @@
     if (S.status !== 'connected') return Promise.reject(new Error('Сначала подключите браслет'));
     if (S.measuring) return Promise.reject(new Error('Уже идёт замер'));
     var k = KINDS[kind]; if (!k) return Promise.reject(new Error('Неизвестный замер'));
+    if (S.unsupported[kind]) return Promise.reject(new Error('Этот браслет не поддерживает замер ' + k.title));
     var dur = seconds || k.seconds;
     S.measuring = { kind: kind, started: Date.now(), seconds: dur }; S.samples = []; S.live = null; S.hint = 'Не двигайте рукой — идёт замер';
     emit();
