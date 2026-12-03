@@ -1351,7 +1351,7 @@
   function bandTime(t) { return new Date(t).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', second: '2-digit' }); }
   RENDER.band = function () {
     var ok = BAND && BAND.supported();
-    var kinds = [['hr', 'heart', 'Пульс', '30 секунд в покое', 'уд/мин'], ['spo2', 'wave', 'SpO2', '45 секунд, рука неподвижно', '%'], ['hrv', 'activity', 'HRV', '60 секунд сидя, ровное дыхание', 'мс']];
+    var kinds = [['hr', 'heart', 'Пульс', '90 секунд в покое', 'уд/мин'], ['spo2', 'wave', 'SpO2', '70 секунд, рука неподвижно', '%'], ['hrv', 'activity', 'HRV', '90 секунд сидя, ровное дыхание', 'мс']];
     var saveBox = isPilot()
       ? '<div class="band-save"><span class="label">Сохранять замеры в профиль</span>' + athleteSelect('band-athlete', state.bandAthlete || (model.athletes[0] && model.athletes[0].id), 'Спортсмен для замеров браслета') + '</div>'
       : '<p class="muted" style="margin:0;font-size:13px">В демо-кабинете замеры не сохраняются. Создайте «Мою команду» в настройках, чтобы записывать их в профиль спортсмена.</p>';
@@ -1379,7 +1379,7 @@
             saveBox +
           '</div></section>' +
       '</div>' +
-      '<section class="panel"><div class="panel-head"><div><h2>Результаты этой сессии</h2><p>Итог замера — медиана устойчивых значений; первые секунды датчик настраивается</p></div></div><div class="panel-body" id="band-results"><div class="empty">' + icon('heart') + 'Пока нет замеров</div></div></section>' +
+      '<section class="panel"><div class="panel-head"><div><h2>Результаты этой сессии</h2><p>Первые ~25 секунд браслет настраивает датчик, затем значение устаивается. Итог — медиана последней трети замера</p></div></div><div class="panel-body" id="band-results"><div class="empty">' + icon('heart') + 'Пока нет замеров</div></div></section>' +
       '<details class="panel band-log-wrap"><summary class="panel-head" style="cursor:pointer"><div><h2>Журнал обмена с браслетом</h2><p>Для разработчиков: команды и ответы в шестнадцатеричном виде</p></div></summary><div class="panel-body"><ol class="band-log" id="band-log"></ol></div></details>' +
       '<div class="note" style="margin-top:4px">' + icon('info', 'icon-sm') + '<span>E500 — потребительский браслет, не медицинское изделие. Его замеры помогают видеть динамику спортсмена, но не заменяют ЭКГ, пульсоксиметр и осмотр врача.</span></div>' +
       footerStrip();
@@ -1427,7 +1427,12 @@
     document.getElementById('band-disconnect').hidden = !on;
     document.getElementById('band-refresh').hidden = !on || busy;
     document.getElementById('band-err').textContent = S.error || '';
-    document.querySelectorAll('[data-measure]').forEach(function (b) { b.disabled = !on || busy; b.setAttribute('aria-pressed', String(!!(S.measuring && S.measuring.kind === b.getAttribute('data-measure')))); });
+    document.querySelectorAll('[data-measure]').forEach(function (b) {
+      var k = b.getAttribute('data-measure'), no = !!(S.unsupported && S.unsupported[k]);
+      b.disabled = !on || busy || no;
+      b.setAttribute('aria-pressed', String(!!(S.measuring && S.measuring.kind === k)));
+      var d = b.querySelector('span'); if (d && no) d.textContent = 'не поддерживается этим браслетом';
+    });
     var live = document.getElementById('band-live');
     live.hidden = !busy;
     if (busy) {

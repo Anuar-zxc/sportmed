@@ -11,10 +11,13 @@
   var NOTIFY = 'f0080002-0451-4000-b000-000000000000';
   var WRITE = 'f0080003-0451-4000-b000-000000000000';
   var ALLOWED = { 0xA1: 1, 0xA0: 1, 0xA8: 1, 0xD0: 1, 0x80: 1, 0x89: 1 };
+  /* Окна замера подобраны на настоящем E500 (04.12.2026): первые ~23 с браслет шлёт нули,
+     затем значение «плывёт» и устаивается примерно к 60-й секунде. Поэтому замер — 90 с,
+     а итог — медиана последней трети значений. */
   var KINDS = {
-    hr: { title: 'Пульс', unit: 'уд/мин', seconds: 30 },
-    spo2: { title: 'SpO2', unit: '%', seconds: 45 },
-    hrv: { title: 'HRV', unit: 'мс', seconds: 60 }
+    hr: { title: 'Пульс', unit: 'уд/мин', seconds: 90 },
+    spo2: { title: 'SpO2', unit: '%', seconds: 70 },
+    hrv: { title: 'HRV', unit: 'мс', seconds: 90 }
   };
 
   function hex(b) { return Array.prototype.map.call(b, function (x) { return ('0' + x.toString(16)).slice(-2); }).join(''); }
@@ -81,17 +84,17 @@
     return { type: 'other', raw: raw };
   }
 
-  /* Итог замера: медиана устойчивых значений (первые секунды датчик «прогревается») */
+  /* Итог замера: медиана последней трети значений — к концу окна показания браслета устаиваются */
   function summarize(kind, values) {
     if (!values.length) return null;
-    var v = values.slice(values.length > 6 ? Math.floor(values.length / 3) : 0).sort(function (a, b) { return a - b; });
+    var v = values.slice(values.length > 6 ? values.length - Math.ceil(values.length / 3) : 0).sort(function (a, b) { return a - b; });
     var m = v.length % 2 ? v[(v.length - 1) / 2] : (v[v.length / 2 - 1] + v[v.length / 2]) / 2;
     return { kind: kind, value: Math.round(m), n: values.length, min: Math.min.apply(null, values), max: Math.max.apply(null, values) };
   }
 
   /* ---------------- Подключение ---------------- */
   var subs = [];
-  var S = { status: 'idle', device: null, battery: null, steps: null, measuring: null, live: null, samples: [], hint: '', results: [], error: '', log: [] };
+  var S = { status: 'idle', device: null, battery: null, steps: null, measuring: null, live: null, samples: [], hint: '', results: [], error: '', log: [], unsupported: {} };
   var dev = null, notifyCh = null, writeCh = null, authWait = null, timer = null, tick = null;
 
   function emit() { subs.forEach(function (f) { try { f(S); } catch (e) { /* подписчик сам отвечает за ошибки */ } }); }
@@ -114,6 +117,7 @@
     else if (ev.type === 'battery') S.battery = ev.percent;
     else if (ev.type === 'steps') S.steps = ev.steps;
     else if (S.measuring && ev.kind === S.measuring.kind) {
+      S.measuring.replied = true;
       if (ev.type === 'value') { S.live = ev.value; S.samples.push(ev.value); S.hint = ''; }
       else if (ev.type === 'notworn') {
         S.hint = 'Браслет не на руке или неплотно прилегает — наденьте его датчиком к коже. Замер перезапустится сам.';
@@ -139,7 +143,7 @@
     S.error = ''; S.status = 'connecting'; emit();
     return root.navigator.bluetooth.requestDevice({ filters: [{ namePrefix: 'E500' }, { services: [SVC] }], optionalServices: [SVC] })
       .then(function (d) {
-        dev = d; S.device = { name: d.name || 'E500', id: d.id };
+        dev = d; S.device = { name: d.name || 'E500', id: d.id }; S.unsupported = {};
         d.addEventListener('gattserverdisconnected', onGone);
         return d.gatt.connect();
       })
@@ -184,6 +188,10 @@
         tick = setInterval(emit, 1000);
         timer = setTimeout(function () { resolve(finishMeasure()); }, dur * 1000);
         S.measuring.resolve = resolve;
+        // E500 молча игнорирует разовый замер HRV (проверено 04.12.2026): нет ответа за 12 с — модель его не поддерживает
+        setTimeout(function () {
+          if (S.measuring && S.measuring.kind === kind && !S.measuring.replied) finishMeasure();
+        }, Math.min(12, dur - 0.5) * 1000);
       });
     });
   }
@@ -195,10 +203,14 @@
     var stop = kind === 'hr' ? CMD.hrStop() : kind === 'spo2' ? CMD.spo2Stop() : CMD.hrvStop();
     send(stop, 'стоп').catch(function () { /* браслет мог уже отключиться */ });
     var sum = summarize(kind, S.samples);
-    var resolve = S.measuring.resolve;
+    var resolve = S.measuring.resolve, replied = S.measuring.replied;
     S.measuring = null; S.live = null;
     if (sum) { sum.t = Date.now(); sum.unit = KINDS[kind].unit; sum.title = KINDS[kind].title; S.results.unshift(sum); S.hint = ''; }
-    else if (!S.hint) S.hint = 'Браслет не прислал значений. Проверьте, что он на руке, и повторите.';
+    else if (!replied) {
+      S.unsupported[kind] = true;
+      S.hint = 'Браслет не отвечает на замер ' + KINDS[kind].title + ' — эта модель его не поддерживает.' + (kind === 'hrv' ? ' HRV браслет считает сам ночью; чтение ночных данных — следующий шаг.' : '');
+    }
+    else if (!/не на руке|занят|заряда/.test(S.hint)) S.hint = 'Браслет не прислал значений. Проверьте, что он на руке, и повторите.';
     emit();
     if (resolve) resolve(sum);
     return sum;

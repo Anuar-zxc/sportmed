@@ -46,6 +46,7 @@ final class Lab: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     var events: [[String: Any]] = []
     var readings: [[String: Any]] = []
     var authed = false
+    var replies = 0          // ответы браслета на текущий замер (D0 / 80 / 89)
     var stage = "init"
 
     override init() {
@@ -71,6 +72,20 @@ final class Lab: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
         if let p = target, p.state == .connected {
             stopMeasurement()
             central.cancelPeripheralConnection(p)
+        }
+        if ["hr", "spo2", "hrv"].contains(args.cmd) && replies == 0 {
+            log("no_response", ["hint": "браслет не ответил на замер — эта модель, похоже, его не поддерживает (E500 молчит на разовый HRV)"])
+        }
+        // итог замера: медиана последней трети значений (первые ~25 с браслет настраивает датчик)
+        for kind in ["hr", "spo2", "hrv"] {
+            let key = kind == "hr" ? "bpm" : kind == "spo2" ? "percent" : "ms"
+            let vals = readings.filter { ($0["kind"] as? String) == kind }.compactMap { $0[key] as? Int }
+            if vals.isEmpty { continue }
+            let tail = Array(vals.suffix(vals.count > 6 ? Int((Double(vals.count) / 3).rounded(.up)) : vals.count)).sorted()
+            let med = tail.count % 2 == 1 ? Double(tail[tail.count / 2]) : Double(tail[tail.count / 2 - 1] + tail[tail.count / 2]) / 2
+            let s: [String: Any] = ["kind": kind, "value": Int(med.rounded()), "n": vals.count, "min": vals.min()!, "max": vals.max()!]
+            log("summary", s)
+            session["summary_\(kind)"] = s
         }
         session["finished"] = now()
         session["events"] = events
@@ -193,6 +208,7 @@ final class Lab: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     func peripheral(_ p: CBPeripheral, didUpdateValueFor ch: CBCharacteristic, error: Error?) {
         guard let v = ch.value, let h = v.first else { return }
         let b = [UInt8](v)
+        if h == 0xD0 || h == 0x80 || h == 0x89 { replies += 1 }
         switch h {
         case 0xA1 where b.count >= 10:
             let status = Int(b[3])

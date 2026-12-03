@@ -636,6 +636,13 @@ def band_page_web_bluetooth(b):
     assert "Спортсмен A" in pg.text("#band-results")
     rec = pg.p.evaluate("(() => { const p = JSON.parse(localStorage.getItem('asp_pilot_v1') || 'null') || JSON.parse(Object.keys(localStorage).filter(k => k.includes('pilot')).map(k => localStorage.getItem(k))[0]); const r = Object.values(p.records)[0]; return Object.values(r)[0].band; })()")
     assert rec and 62 <= rec["hr"] <= 66 and rec["steps"] == 3333 and rec["battery"] == 99, rec
+    # разовый HRV настоящий E500 молча игнорирует — кабинет должен это понять и выключить кнопку
+    pg.p.evaluate("() => { window.ASPBand.measure('hrv', 3).then(r => { window.__hrv = r === null ? 'none' : r; }); return 1; }")
+    pg.p.wait_for_function("() => window.__hrv", timeout=8000)
+    assert pg.p.evaluate("window.__hrv") == "none"
+    assert "не поддерживает" in pg.text("#band-hint"), pg.text("#band-hint")
+    assert pg.p.is_disabled('[data-measure="hrv"]') and "не поддерживается" in pg.text('[data-measure="hrv"]')
+    assert not pg.p.is_disabled('[data-measure="hr"]')
     pg.go("/app#/twin", 300)
     assert "Браслет," in pg.text() and "пульс" in pg.text()
     pg.check_clean()
