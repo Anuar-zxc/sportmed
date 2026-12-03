@@ -115,7 +115,11 @@
     else if (ev.type === 'steps') S.steps = ev.steps;
     else if (S.measuring && ev.kind === S.measuring.kind) {
       if (ev.type === 'value') { S.live = ev.value; S.samples.push(ev.value); S.hint = ''; }
-      else if (ev.type === 'notworn') S.hint = 'Браслет не на руке или неплотно прилегает — наденьте его датчиком к коже.';
+      else if (ev.type === 'notworn') {
+        S.hint = 'Браслет не на руке или неплотно прилегает — наденьте его датчиком к коже. Замер перезапустится сам.';
+        // E500 прекращает замер пульса, если не чувствует кожу (проверено на браслете 04.12.2026) — перезапускаем, пока идёт окно замера
+        if (ev.kind === 'hr') setTimeout(function () { if (S.measuring && S.measuring.kind === 'hr') send(CMD.hrStart(), 'перезапуск: пульс').catch(function () { /* связь потеряна — покажет onGone */ }); }, 2000);
+      }
       else if (ev.type === 'busy') S.hint = 'Браслет занят другим замером — подождите несколько секунд.';
       else if (ev.type === 'lowbattery') S.hint = 'Мало заряда для замера HRV — поставьте браслет на зарядку.';
       else if (ev.type === 'unsupported') { S.hint = 'Эта модель не поддерживает замер ' + KINDS[ev.kind].title + '.'; finishMeasure(); }

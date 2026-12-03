@@ -216,7 +216,17 @@ final class Lab: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
         case 0xD0:
             let bpm = b.count > 1 ? Int(b[1]) : 0, st = b.count > 5 ? Int(b[5]) : 0
             if st != 0 && st != 2 && st != 3 { log("hr_busy", ["hex": hex(v)]) }
-            else if bpm == 1 || bpm == 2 { log("hr_not_worn", ["hex": hex(v), "hint": "наденьте браслет плотнее, датчиком к коже"]) }
+            else if bpm == 1 || bpm == 2 {
+                // браслет сам прекращает замер, если не чувствует кожу — перезапускаем, пока идёт окно замера
+                log("hr_not_worn", ["hex": hex(v), "hint": "наденьте браслет плотнее, датчиком к коже"])
+                if stage == "hr" {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                        guard self.stage == "hr" else { return }
+                        var s = [UInt8](repeating: 0, count: 20); s[0] = 0xD0; s[1] = 1
+                        self.send(s, "restart_hr")
+                    }
+                }
+            }
             else if (30...210).contains(bpm) { reading(["kind": "hr", "bpm": bpm], raw: v) }
             else { log("hr_wait", ["hex": hex(v)]) }
         case 0x80 where b.count >= 4:
