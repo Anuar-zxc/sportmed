@@ -21,5 +21,5 @@ jobs:
         run: ./build.sh
       - name: Только разрешённые команды
         run: |
-          grep -q 'ALLOWED: Set<UInt8> = \[0xA1, 0xA0, 0xA8, 0xD0, 0x80, 0x89\]' main.swift
+          grep -q 'ALLOWED: Set<UInt8> = \[0xA1, 0xA0, 0xA8, 0xD0, 0x80, 0x89, 0xDF, 0xE0\]' main.swift
           ! grep -nE '0xA2|AE01|AE00' main.swift | grep -v '^.*//' 

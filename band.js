@@ -93,6 +93,140 @@
     return { type: 'other', raw: raw };
   }
 
+  /* ---------------- История браслета: 5-минутные записи (команда DF) ----------------
+   * Браслет хранит несколько дней записей и отдаёт их блоками: заголовок (байт 3 = 0),
+   * затем подпакеты с полезной нагрузкой, в конце — пакет FF FF. Нагрузка блока проверяется
+   * CRC-16/MODBUS и состоит из полей «тег, длина, значение». Разбор повторяет SDK Veepoo
+   * (протокол истории версии 5). */
+  function crc16(bytes) {
+    var crc = 0xFFFF;
+    for (var i = 0; i < bytes.length; i++) {
+      crc ^= bytes[i];
+      for (var j = 0; j < 8; j++) crc = crc & 1 ? (crc >>> 1) ^ 0xA001 : crc >>> 1;
+    }
+    return crc & 0xFFFF;
+  }
+  function fromHex(h) { var a = new Uint8Array(h.length / 2); for (var i = 0; i < a.length; i++) a[i] = parseInt(h.substr(i * 2, 2), 16); return a; }
+  function concat(a, b) { if (!a) return b; var c = new Uint8Array(a.length + b.length); c.set(a); c.set(b, a.length); return c; }
+
+  function assembleBlocks(packets) {
+    var out = [], head = null, payload = null, lastSub = -1, b1 = -1, b2 = -1, prevLen = 20, bad = 0;
+    function flush() {
+      if (head && payload && payload.length >= head.valid && crc16(payload.subarray(0, head.valid)) === head.crc) out.push({ head: head, payload: payload.subarray(0, head.valid) });
+      else if (head && payload) bad++;
+    }
+    packets.forEach(function (p) {
+      if (!p || p.length < 5) return;
+      var end = p[1] === 0xFF && p[2] === 0xFF;
+      if (!end && p[1] === b1 && p[2] === b2 && head) {                 // подпакет текущего блока
+        var n = head.len - 4;
+        if (n > 0 && n <= p.length - 4) {
+          if (lastSub !== -1 && p[3] === lastSub) return;              // повтор того же подпакета
+          lastSub = p[3]; payload = concat(payload, p.slice(4, 4 + n));
+        } else { head = null; payload = null; lastSub = -1; }
+        return;
+      }
+      flush();
+      head = null; payload = null; lastSub = -1;
+      if (!end && p.length >= 14 && p[3] === 0) {                       // заголовок нового блока
+        var len = p[13] >= 4 ? p[13] : prevLen;
+        head = { block: p[2] << 8 | p[1], total: p[5] << 8 | p[4], packets: p[6], day: p[7], dataType: p[9], valid: p[10], crc: p[12] << 8 | p[11], len: len };
+        prevLen = len;
+      }
+      b1 = p[1]; b2 = p[2];
+    });
+    flush();
+    return { blocks: out, bad: bad };
+  }
+
+  function arr(v) { return Array.prototype.slice.call(v); }
+  function parseRecord(bytes, dataType) {
+    var r = {}, i = 0;
+    while (i < bytes.length) {
+      var tag = bytes[i++];
+      if (tag < 0xB1 || tag > 0xC6 || tag === 0xC0) break;              // неизвестный тег — конец записи
+      if (i >= bytes.length) return null;
+      var n = bytes[i++];
+      if (i + n > bytes.length) return null;                           // обрезанное поле — запись отбрасывается, как в SDK
+      var v = bytes.subarray(i, i + n); i += n;
+      switch (tag) {
+        case 0xB1: if (n !== 4 || (!v[0] && !v[1])) return r.time ? r : null; r.time = { hour: v[2], minute: v[3] }; break;
+        case 0xB2: if (n >= 10) { r.steps = v[0] << 8 | v[1]; r.sport = v[2] << 8 | v[3]; r.distM = v[4] << 8 | v[5]; r.kcal = (v[6] << 8 | v[7]) / 10; r.pose = v[8]; r.wear = v[9]; } break;
+        case 0xB3: r.sleepStates = arr(v); break;
+        case 0xB4: r.hr = arr(v); break;                                // пульс по PPG, по минутам
+        case 0xB5: r.heart = arr(v); break;
+        case 0xB6: r.breath = arr(v); break;
+        case 0xB7: r.hrvRaw = arr(v); break;
+        case 0xB8: if (n >= 2) r.bp = [v[0], v[1]]; break;
+        case 0xB9: r.spo2 = arr(v.subarray(0, Math.min(5, n))); if (n >= 10) r.apnea = arr(v.subarray(5, 10)); break;
+        case 0xBF: r.met = v[0] / 10; break;
+        case 0xC1: r.stress = v[0]; break;
+        case 0xC3: if (n >= 4) { var base = (v[1] << 8 | v[0]) / 10, t = (v[3] << 8 | v[2]) / 10; if (base >= 12 && base <= 48 && t >= 12 && t <= 48) { r.baseTemp = base; r.temp = t; } } break;
+        default: break;
+      }
+    }
+    if (!r.time) return null;
+    // HRV-индекс браслета: по 10 мгновенных значений пульса на минуту, 10 × среднее |Δ| (как в SDK)
+    if (dataType === 1 && r.heart) { r.hrvIndex = r.heart.slice(0, 5); r.heart = null; }
+    else if (r.hrvRaw && r.hrvRaw.length >= 51) {
+      var rr = r.hrvRaw.slice(1, 51); r.hrvIndex = [];
+      for (var m = 0; m < 5; m++) {
+        var s = 0, c = 0, prev = -1;
+        for (var k = m * 10; k < m * 10 + 10; k++) { var x = rr[k]; if (x < 30 || x > 210) continue; if (prev !== -1) { s += Math.abs(prev - x); c++; } prev = x; }
+        r.hrvIndex.push(c ? Math.round(s * 10 / c) % 211 : 0);
+      }
+    }
+    delete r.hrvRaw;
+    return r;
+  }
+
+  /* Пакеты DF за один день → записи с временем. refDate — дата чтения, dayOffset — 0 сегодня, 1 вчера… */
+  function decodeDay(hexPackets, dayOffset, refDate) {
+    var packets = hexPackets.map(function (h) { return typeof h === 'string' ? fromHex(h) : h; });
+    var asm = assembleBlocks(packets), base = new Date(refDate || Date.now());
+    base.setHours(0, 0, 0, 0); base.setDate(base.getDate() - (dayOffset || 0));
+    var recs = [];
+    asm.blocks.forEach(function (b) {
+      var r = parseRecord(b.payload, b.head.dataType);
+      if (!r || r.time.hour > 23 || r.time.minute > 59) return;
+      var t = new Date(base); t.setHours(r.time.hour, r.time.minute, 0, 0);
+      r.t = t.getTime(); delete r.time;
+      recs.push(r);
+    });
+    recs.sort(function (a, b) { return a.t - b.t; });
+    return { records: recs, blocks: asm.blocks.length, badBlocks: asm.bad };
+  }
+
+  function pct(vals, p) { if (!vals.length) return null; var v = vals.slice().sort(function (a, b) { return a - b; }); return v[Math.min(v.length - 1, Math.floor(p * (v.length - 1)))]; }
+  function meanOf(v) { return v.length ? v.reduce(function (a, b) { return a + b; }, 0) / v.length : null; }
+
+  /* Сводка дня: шаги, пульс покоя (10-й перцентиль 5-минутных средних в покое), ночные HRV-индекс, SpO2 и температура */
+  function summarizeDay(records) {
+    var steps = 0, hr5 = [], night = { hrv: [], spo2: [], temp: [], hr: [] }, wornMin = 0;
+    records.forEach(function (r) {
+      steps += r.steps || 0;
+      var hrs = (r.hr || []).filter(function (x) { return x >= 30 && x <= 210; });
+      if (hrs.length) { wornMin += hrs.length; if (!r.steps) hr5.push(meanOf(hrs)); }
+      var h = new Date(r.t).getHours();
+      if (h < 7) {
+        (r.hrvIndex || []).forEach(function (x) { if (x > 0) night.hrv.push(x); });
+        (r.spo2 || []).forEach(function (x) { if (x >= 70 && x <= 100) night.spo2.push(x); });
+        if (r.temp != null) night.temp.push(r.temp);
+        hrs.forEach(function (x) { night.hr.push(x); });
+      }
+    });
+    var round1 = function (v) { return v == null ? null : Math.round(v * 10) / 10; };
+    return {
+      records: records.length, steps: steps, wornHours: round1(wornMin / 60),
+      restingHr: hr5.length >= 6 ? Math.round(pct(hr5, 0.1)) : null,
+      nightHr: night.hr.length ? Math.round(meanOf(night.hr)) : null,
+      nightHrvIndex: night.hrv.length >= 6 ? Math.round(meanOf(night.hrv)) : null,
+      nightSpo2: night.spo2.length ? Math.round(meanOf(night.spo2)) : null,
+      nightSpo2Min: night.spo2.length ? Math.min.apply(null, night.spo2) : null,
+      nightTemp: night.temp.length ? round1(meanOf(night.temp)) : null
+    };
+  }
+
   /* Итог замера: медиана последней трети значений — к концу окна показания браслета устаиваются */
   function summarize(kind, values) {
     if (!values.length) return null;
@@ -236,6 +370,7 @@
   root.ASPBand = {
     SVC: SVC, NOTIFY: NOTIFY, WRITE: WRITE, KINDS: KINDS, ALLOWED: ALLOWED,
     authPacket: authPacket, CMD: CMD, parse: parse, summarize: summarize, hex: hex,
+    crc16: crc16, assembleBlocks: assembleBlocks, parseRecord: parseRecord, decodeDay: decodeDay, summarizeDay: summarizeDay,
     supported: supported, connect: connect, disconnect: disconnect, measure: measure, stop: finishMeasure, refresh: refresh,
     state: function () { return S; },
     on: function (f) { subs.push(f); return function () { subs = subs.filter(function (x) { return x !== f; }); }; }

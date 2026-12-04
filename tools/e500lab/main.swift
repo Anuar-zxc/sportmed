@@ -1,6 +1,6 @@
 // E500 Lab — наш софт для браслета E500 (протокол Veepoo по BLE, без приложения производителя).
 //
-// Команды:  scan [сек] · info · hr [сек] · spo2 [сек] · hrv [сек] · steps · battery
+// Команды:  scan [сек] · info · hr [сек] · spo2 [сек] · hrv [сек] · steps · battery · history
 // Флаги:    --id <UUID>   подключиться к конкретному устройству (иначе — ближайший «E500»)
 //           --out <файл>  сохранить сессию в JSON (для импорта в кабинет)
 //
@@ -15,7 +15,7 @@ setvbuf(stdout, nil, _IONBF, 0)
 let SVC = CBUUID(string: "F0080001-0451-4000-B000-000000000000")
 let NOTIFY = CBUUID(string: "F0080002-0451-4000-B000-000000000000")
 let WRITE = CBUUID(string: "F0080003-0451-4000-B000-000000000000")
-let ALLOWED: Set<UInt8> = [0xA1, 0xA0, 0xA8, 0xD0, 0x80, 0x89]   // всё остальное отправлять нельзя
+let ALLOWED: Set<UInt8> = [0xA1, 0xA0, 0xA8, 0xD0, 0x80, 0x89, 0xDF, 0xE0]   // всё остальное отправлять нельзя (DF/E0 — чтение истории и сна)
 
 func hex(_ d: Data) -> String { d.map { String(format: "%02x", $0) }.joined() }
 func now() -> String { ISO8601DateFormatter.string(from: Date(), timeZone: .current, formatOptions: [.withInternetDateTime, .withFractionalSeconds]) }
@@ -47,6 +47,14 @@ final class Lab: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     var readings: [[String: Any]] = []
     var authed = false
     var replies = 0          // ответы браслета на текущий замер (D0 / 80 / 89)
+    // чтение истории: 5-минутные записи (DF) и сон (E0) за каждый хранимый день
+    var watchDays = 3
+    var hist: [String: Any] = [:]
+    var histDay = 0
+    var histPhase = ""
+    var histLast = Date()
+    var histPackets: [String] = []
+    var histTimer: Timer?
     var stage = "init"
 
     override init() {
@@ -217,6 +225,17 @@ final class Lab: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
             if b.count >= 18 { f["mac"] = (0..<6).map { String(format: "%02X", b[12 + $0]) }.joined(separator: ":") }
             log("auth", f)
             if (status == 1 || status == 6) && !authed { authed = true; session["device"] = f; run() }
+        case 0xA7 where b.count >= 20 && b[19] == 2:
+            if b[2] > 0 { watchDays = Int(b[2]) }
+            log("caps", ["hex": hex(v), "days": Int(b[2]), "hrv_type": Int(b[8]), "sport": b[5] != 0, "origin_protocol": Int(b[10])])
+            var fp = (session["function_packets"] as? [String]) ?? []; fp.append(hex(v)); session["function_packets"] = fp
+        case 0xDF where histPhase == "df":
+            histLast = Date(); histPackets.append(hex(v))
+            if histPackets.count % 100 == 0 { log("history_progress", ["day": histDay, "packets": histPackets.count]) }
+            if b.count >= 3 && b[1] == 0xFF && b[2] == 0xFF { histStep() }
+        case 0xE0 where histPhase == "e0":
+            histLast = Date(); histPackets.append(hex(v))
+            if b.count >= 2 && b[1] == 0 { histStep() }
         case 0xA7, 0xAD, 0xB8:
             log("function_packet", ["hex": hex(v)])
             var fp = (session["function_packets"] as? [String]) ?? []; fp.append(hex(v)); session["function_packets"] = fp
@@ -269,6 +288,39 @@ final class Lab: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
         }
     }
 
+    func historyDF() {
+        histPhase = "df"; histPackets = []; histLast = Date()
+        var b = [UInt8](repeating: 0, count: 20); b[0] = 0xDF; b[1] = 1; b[2] = 0; b[3] = UInt8(histDay)
+        send(b, "read_5min_day_\(histDay)")
+        armIdle(6)
+    }
+
+    func historyE0() {
+        histPhase = "e0"; histPackets = []; histLast = Date()
+        send([0xE0, UInt8(histDay)], "read_sleep_day_\(histDay)")
+        armIdle(5)
+    }
+
+    func armIdle(_ seconds: Double) {
+        histTimer?.invalidate()
+        histTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            if Date().timeIntervalSince(self.histLast) > seconds { self.histStep() }
+        }
+    }
+
+    func histStep() {
+        histTimer?.invalidate(); histTimer = nil
+        hist["day\(histDay)_\(histPhase)"] = histPackets
+        log("history_part", ["day": histDay, "part": histPhase == "df" ? "5min" : "sleep", "packets": histPackets.count])
+        if histPhase == "df" { historyE0(); return }
+        histDay += 1
+        if histDay < watchDays { historyDF(); return }
+        histPhase = ""
+        session["history"] = hist
+        next()
+    }
+
     func reading(_ r: [String: Any], raw: Data) {
         var x = r; x["t"] = now(); x["hex"] = hex(raw)
         readings.append(x)
@@ -309,6 +361,7 @@ final class Lab: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
             case "hr": self.measure(hrStart, "hr")
             case "spo2": self.measure([0x80, 0x01, 0x02], "spo2")
             case "hrv": self.measure(hrvStart, "hrv")
+            case "history": self.stage = "history"; self.histDay = 0; self.historyDF()
             default: self.fail("неизвестная команда \(self.args.cmd)")
             }
         }

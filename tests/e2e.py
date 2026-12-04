@@ -660,6 +660,21 @@ def band_page_without_bluetooth(b):
     pg.ctx.add_init_script("Object.defineProperty(navigator, 'bluetooth', { value: undefined, configurable: true });")
     pg.go("/app#/band", 300)
     assert "Chrome" in pg.text() and pg.p.is_disabled("#band-connect")
+    # разбор истории браслета (DF): заголовок блока, подпакеты, CRC-16/MODBUS, поля «тег-длина-значение»
+    res = pg.p.evaluate("""() => {
+      const B = window.ASPBand;
+      const rec = [0xB1,4, 12,4, 3,15, 0xB2,10, 0,120, 0,0, 0,80, 0,35, 1,1, 0xB4,5, 58,57,59,60,58, 0xB9,10, 97,96,97,98,97, 0,0,0,0,0, 0xC3,4, 0x6a,0x01, 0x6c,0x01];
+      const crc = B.crc16(Uint8Array.from(rec));
+      const pk = [[0xDF,1,0,0,1,0,3,0,0,0,rec.length,crc & 255,crc >> 8,20,0,0,0,0,0,0]];
+      for (let i = 0; i < rec.length; i += 16) { const p = [0xDF,1,0,pk.length].concat(rec.slice(i, i + 16)); while (p.length < 20) p.push(0); pk.push(p); }
+      pk.push([0xDF,0xFF,0xFF,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]);
+      const bad = pk.map(p => p.slice()); bad[1][6] ^= 1;   // испорченный подпакет — блок должен отброситься по CRC
+      const d = B.decodeDay(pk.map(p => Uint8Array.from(p)), 0, new Date(2026, 11, 4, 9, 0));
+      const d2 = B.decodeDay(bad.map(p => Uint8Array.from(p)), 0, new Date(2026, 11, 4, 9, 0));
+      const r = d.records[0];
+      return { crc: B.crc16(new TextEncoder().encode('123456789')), n: d.records.length, steps: r.steps, hr: r.hr, spo2: r.spo2, temp: r.temp, h: new Date(r.t).getHours(), m: new Date(r.t).getMinutes(), bad: d2.records.length, badBlocks: d2.badBlocks };
+    }""")
+    assert res == {"crc": 0x4B37, "n": 1, "steps": 120, "hr": [58, 57, 59, 60, 58], "spo2": [97, 96, 97, 98, 97], "temp": 36.4, "h": 3, "m": 15, "bad": 0, "badBlocks": 1}, res
     pg.check_clean()
     pg.close()
 
