@@ -1351,7 +1351,8 @@
   function bandTime(t) { return new Date(t).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', second: '2-digit' }); }
   RENDER.band = function () {
     var ok = BAND && BAND.supported();
-    var kinds = [['hr', 'heart', 'Пульс', '90 секунд в покое', 'уд/мин'], ['spo2', 'wave', 'SpO2', '70 секунд, рука неподвижно', '%'], ['hrv', 'activity', 'HRV', '90 секунд сидя, ровное дыхание', 'мс']];
+    // разовый HRV на E500 — только через ЭКГ: отдельного замера HRV в прошивке нет (проверено 04–05.12.2026)
+    var kinds = [['hr', 'heart', 'Пульс', '90 секунд в покое', 'уд/мин'], ['spo2', 'wave', 'SpO2', '70 секунд, рука неподвижно', '%'], ['ecg', 'activity', 'ЭКГ и HRV', '~40 секунд: палец другой руки на металле браслета', 'мс']];
     var saveBox = isPilot()
       ? '<div class="band-save"><span class="label">Сохранять замеры в профиль</span>' + athleteSelect('band-athlete', state.bandAthlete || (model.athletes[0] && model.athletes[0].id), 'Спортсмен для замеров браслета') + '</div>'
       : '<p class="muted" style="margin:0;font-size:13px">В демо-кабинете замеры не сохраняются. Создайте «Мою команду» в настройках, чтобы записывать их в профиль спортсмена.</p>';
@@ -1388,14 +1389,14 @@
         '</div></section>' +
       '<section class="panel"><div class="panel-head"><div><h2>Результаты этой сессии</h2><p>Первые ~25 секунд браслет настраивает датчик, затем значение устаивается. Итог — медиана последней трети замера</p></div></div><div class="panel-body" id="band-results"><div class="empty">' + icon('heart') + 'Пока нет замеров</div></div></section>' +
       '<details class="panel band-log-wrap"><summary class="panel-head" style="cursor:pointer"><div><h2>Журнал обмена с браслетом</h2><p>Для разработчиков: команды и ответы в шестнадцатеричном виде</p></div></summary><div class="panel-body"><ol class="band-log" id="band-log"></ol></div></details>' +
-      '<div class="note" style="margin-top:4px">' + icon('info', 'icon-sm') + '<span>E500 — потребительский браслет, не медицинское изделие. Его замеры помогают видеть динамику спортсмена, но не заменяют ЭКГ, пульсоксиметр и осмотр врача.</span></div>' +
+      '<div class="note" style="margin-top:4px">' + icon('info', 'icon-sm') + '<span>E500 — потребительский браслет, не медицинское изделие. Его замеры, включая одноканальную ЭКГ, помогают видеть динамику спортсмена, но не заменяют ЭКГ в 12 отведениях, пульсоксиметр и осмотр врача. Автоматические «диагнозы» и «риски», которые браслет присылает после ЭКГ, кабинет не показывает: это непроверенный алгоритм производителя.</span></div>' +
       footerStrip();
   };
   /* Последний замер браслета за неделю — в профиле спортсмена (режим пилота) */
   function bandLine(a, idx) {
     var week = a.days.slice(Math.max(0, idx - 6), idx + 1).reverse();
     var dd = week.filter(function (x) { return x.band && x.band.day; })[0];                       // сводка дня из истории браслета
-    var ds = week.filter(function (x) { return x.band && (x.band.hr != null || x.band.spo2 != null || x.band.hrv != null); })[0];   // разовый замер
+    var ds = week.filter(function (x) { return x.band && (x.band.hr != null || x.band.spo2 != null || x.band.hrv != null || x.band.ecg); })[0];   // разовый замер
     if (!dd && !ds) return '';
     var out = [];
     if (dd) {
@@ -1410,8 +1411,9 @@
     if (ds) {
       var b = ds.band, q = [];
       if (b.hr != null) q.push('пульс ' + num(b.hr) + ' уд/мин');
+      else if (b.ecg && b.ecg.hr != null) q.push('пульс по ЭКГ ' + num(b.ecg.hr) + ' уд/мин');
       if (b.spo2 != null) q.push('SpO2 ' + num(b.spo2) + '%');
-      if (b.hrv != null) q.push('HRV ' + num(b.hrv) + ' мс');
+      if (b.hrv != null) q.push((b.ecg ? 'HRV по ЭКГ (rMSSD) ' : 'HRV ') + num(b.hrv) + ' мс');
       if (b.steps != null && !dd) q.push(num(b.steps) + ' шагов');
       out.push('<b>' + (dd ? 'замер' : 'Браслет') + ', ' + fmtFull.format(ds.date) + ':</b> ' + esc(q.join(' · ')));
     }
@@ -1473,14 +1475,24 @@
     var a = aid && byId(aid); if (!a) return;
     var rec = pilotRec(aid, model.isoOf(new Date(r.t)));
     var b = rec.band = rec.band || {};
-    b[r.kind] = r.value; b.ts = r.t;
+    if (r.kind === 'ecg') {
+      b.ecg = { hr: r.value, rmssd: r.rmssd != null ? r.rmssd : null, sdnn: r.sdnn != null ? r.sdnn : null, qt: r.ecg.qt, qrs: r.ecg.qrs };
+      if (r.rmssd != null) b.hrv = r.rmssd;                            // rMSSD по ЭКГ, мс
+    } else b[r.kind] = r.value;
+    b.ts = r.t;
     var st = BAND.state();
     if (st.steps != null) b.steps = st.steps;
     if (st.battery != null) b.battery = st.battery;
     if (st.device) b.device = 'E500 ' + (st.device.firmware || '');
     savePilot(); rebuild();
     r.saved = a.short;
-    toast(r.title + ' ' + num(r.value) + ' ' + r.unit + ' → ' + a.short);
+    toast(r.kind === 'ecg' ? 'ЭКГ: пульс ' + num(r.value) + (r.rmssd != null ? ', HRV ' + num(r.rmssd) + ' мс' : '') + ' → ' + a.short : r.title + ' ' + num(r.value) + ' ' + r.unit + ' → ' + a.short);
+  }
+  /* Строка ЭКГ в таблице результатов: пульс и HRV (rMSSD) по ЭКГ, интервалы QT/QRS */
+  function bandEcgRow(r) {
+    return '<tr style="cursor:default"><td class="num">' + bandTime(r.t) + '</td><td>ЭКГ</td><td class="num">пульс <b>' + num(r.value) + '</b>' + (r.rmssd != null ? ' · HRV <b>' + num(r.rmssd) + '</b> мс' : '') + '</td>' +
+      '<td class="num">QT ' + num(r.ecg.qt) + ' мс · QRS ' + num(r.ecg.qrs) + ' мс' + (r.sdnn != null ? ' · SDNN ' + num(r.sdnn) + ' мс' : '') + '</td><td class="num">' + r.n + '</td>' +
+      '<td>' + (r.saved ? '<span class="badge ok plain">' + esc(r.saved) + '</span>' : '<span class="muted">—</span>') + '</td></tr>';
   }
   function bandPaint(S) {
     var root = document.getElementById('band-root'); if (!root) return;
@@ -1497,7 +1509,7 @@
     if (cp) {
       var c2 = on && S.caps;
       cp.hidden = !c2;
-      if (c2) cp.textContent = 'Браслет хранит ' + (S.caps.days ? S.caps.days + ' ' + plural(S.caps.days, 'день', 'дня', 'дней') : 'несколько дней') + ' истории: пульс, шаги, сон' + (S.caps.hrvAllDay ? ' и HRV' : '') + '. Синхронизируйте его хотя бы раз в ' + Math.max(1, (S.caps.days || 3) - 1) + ' дня, иначе старые дни затрутся.' + (S.caps.hrvOnDemand ? '' : ' HRV эта модель считает сама, по ночам, — разовый замер недоступен.');
+      if (c2) cp.textContent = 'Браслет хранит ' + (S.caps.days ? S.caps.days + ' ' + plural(S.caps.days, 'день', 'дня', 'дней') : 'несколько дней') + ' истории: пульс, шаги, сон' + (S.caps.hrvAllDay ? ' и HRV' : '') + '. Синхронизируйте его хотя бы раз в ' + Math.max(1, (S.caps.days || 3) - 1) + ' дня, иначе старые дни затрутся.' + (S.caps.hrvOnDemand ? '' : S.caps.ecg ? ' Отдельного замера HRV у этой модели нет — разовый HRV снимается через ЭКГ.' : ' HRV эта модель считает сама, по ночам, — разовый замер недоступен.');
     }
     var c = document.getElementById('band-connect');
     c.hidden = on; c.disabled = S.status === 'connecting' || !BAND.supported();
@@ -1513,10 +1525,11 @@
     var live = document.getElementById('band-live');
     live.hidden = !busy;
     if (busy) {
-      var k = BAND.KINDS[S.measuring.kind], el = (Date.now() - S.measuring.started) / 1000;
-      set('live', S.live != null ? String(S.live) : '…'); set('unit', k.unit);
-      set('mkind', k.title); set('left', 'осталось ' + Math.max(0, Math.ceil(S.measuring.seconds - el)) + ' с');
-      var bar = document.querySelector('[data-b="bar"]'); if (bar) bar.style.transform = 'scaleX(' + Math.min(1, el / S.measuring.seconds).toFixed(3) + ')';
+      var k = BAND.KINDS[S.measuring.kind], el = (Date.now() - S.measuring.started) / 1000, isEcg = S.measuring.kind === 'ecg';
+      set('live', S.live != null ? String(S.live) : '…'); set('unit', isEcg ? 'уд/мин' : k.unit);
+      set('mkind', k.title); set('left', isEcg ? 'готово ' + (S.measuring.progress || 0) + '%' : 'осталось ' + Math.max(0, Math.ceil(S.measuring.seconds - el)) + ' с');
+      var frac = isEcg ? (S.measuring.progress || 0) / 100 : el / S.measuring.seconds;
+      var bar = document.querySelector('[data-b="bar"]'); if (bar) bar.style.transform = 'scaleX(' + Math.min(1, frac).toFixed(3) + ')';
       var cv = document.getElementById('band-spark');
       if (cv && cv.getContext) {
         var w = cv.clientWidth || 300, h = 56, dpr = window.devicePixelRatio || 1;
@@ -1544,8 +1557,8 @@
     }
     var res = document.getElementById('band-results');
     res.innerHTML = S.results.length
-      ? '<div class="table-wrap"><table class="table"><caption class="sr-only">Замеры браслета за эту сессию</caption><thead><tr><th scope="col">Время</th><th scope="col">Замер</th><th scope="col">Итог</th><th scope="col">Диапазон</th><th scope="col">Значений</th><th scope="col">Профиль</th></tr></thead><tbody>' +
-        S.results.map(function (r) { return '<tr style="cursor:default"><td class="num">' + bandTime(r.t) + '</td><td>' + esc(r.title) + '</td><td class="num"><b>' + num(r.value) + '</b> ' + esc(r.unit) + '</td><td class="num">' + num(r.min) + '–' + num(r.max) + '</td><td class="num">' + r.n + '</td><td>' + (r.saved ? '<span class="badge ok plain">' + esc(r.saved) + '</span>' : '<span class="muted">—</span>') + '</td></tr>'; }).join('') + '</tbody></table></div>'
+      ? '<div class="table-wrap"><table class="table"><caption class="sr-only">Замеры браслета за эту сессию</caption><thead><tr><th scope="col">Время</th><th scope="col">Замер</th><th scope="col">Итог</th><th scope="col">Диапазон, интервалы</th><th scope="col">Значений</th><th scope="col">Профиль</th></tr></thead><tbody>' +
+        S.results.map(function (r) { if (r.kind === 'ecg') return bandEcgRow(r); return '<tr style="cursor:default"><td class="num">' + bandTime(r.t) + '</td><td>' + esc(r.title) + '</td><td class="num"><b>' + num(r.value) + '</b> ' + esc(r.unit) + '</td><td class="num">' + num(r.min) + '–' + num(r.max) + '</td><td class="num">' + r.n + '</td><td>' + (r.saved ? '<span class="badge ok plain">' + esc(r.saved) + '</span>' : '<span class="muted">—</span>') + '</td></tr>'; }).join('') + '</tbody></table></div>'
       : '<div class="empty">' + icon('heart') + 'Пока нет замеров</div>';
     var log = document.getElementById('band-log');
     if (log) log.innerHTML = S.log.map(function (l) { return '<li><span class="muted">' + bandTime(l.t) + '</span> ' + l.dir + ' <code>' + esc(l.raw) + '</code> <span class="muted">' + esc(l.what) + '</span></li>'; }).join('');

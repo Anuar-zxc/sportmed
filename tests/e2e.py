@@ -584,7 +584,7 @@ FAKE_E500_JS = r"""
   const H = s => Uint8Array.from(s.match(/../g).map(x => parseInt(x, 16)));
   const listeners = [];
   window.__bandTx = [];
-  let hrTimer = null, spTimer = null, k = 0;
+  let hrTimer = null, spTimer = null, ecgTimer = null, k = 0;
   function push(hexs) { const v = H(hexs.padEnd(40, '0')); const dv = new DataView(v.buffer); setTimeout(() => listeners.forEach(f => f({ target: { value: dv } })), 40); }
   const notify = { addEventListener: (t, f) => listeners.push(f), startNotifications: () => Promise.resolve() };
   // История (DF): записи «тег-длина-значение» блоками по 20-байтным пакетам, CRC-16/MODBUS — как у E500
@@ -619,6 +619,18 @@ FAKE_E500_JS = r"""
     if (b[0] === 0xA1) ['a701000202020100061401020000000100060301', 'a700030400030000030005010001020b05000102', 'a702000100000105010000000100000401020203', 'a702010000000000000000000001000000000004', settings[0], settings[1], 'a10000061729007305000001890a2ceafd0c0000'].forEach(push);
     if (b[0] === 0xB8 && b[1] === 1) { settings[b[19]] = 'b802' + x.slice(4); push(x); }   // браслет подтверждает запись тем же пакетом
     if (b[0] === 0xDF) historyDay(b[3]);
+    // ЭКГ: частота, 3 секунды без контакта, затем пульс; итог — пакеты настоящего браслета 05.12.2026
+    if (b[0] === 0x93 && b[2] === 1) {
+      const hh = n => n.toString(16).padStart(2, '0'); let i = 0;
+      push('93010100f401f401');
+      ecgTimer = setInterval(() => {
+        i++;
+        if (i <= 3) push('93010101000000ff0000000001010000000000' + hh(i));
+        else if (i <= 12) push('9301010100' + hh(70 + i % 3) + hh(73) + hh(28 + i) + '5050' + '00000000' + '7001' + '000000' + hh(i * 8));
+        else { clearInterval(ecgTimer); ['93010105010500040000000000000049001f7401', '930101050205232a350f02010322030101010303', '9301010503050202010302020201020302010303', '9301010504050201010203030201030340003d00', '9301010505050000010049000000520000000000', '9301010400'].forEach(push); }
+      }, 150);
+    }
+    if (b[0] === 0x93 && b[2] === 2) clearInterval(ecgTimer);
     if (b[0] === 0xE0) push('e000000' + b[1]);
     if (b[0] === 0xA0) push('a000000063016301');
     if (b[0] === 0xA8) push('a800000d0500');
@@ -670,9 +682,18 @@ def band_page_web_bluetooth(b):
     rec = pg.p.evaluate("(() => { const p = JSON.parse(localStorage.getItem('asp_pilot_v1') || 'null') || JSON.parse(Object.keys(localStorage).filter(k => k.includes('pilot')).map(k => localStorage.getItem(k))[0]); const r = Object.values(p.records)[0]; return Object.values(r)[0].band; })()")
     assert rec and 62 <= rec["hr"] <= 66 and rec["steps"] == 3333 and rec["battery"] == 99, rec
     # E500 по пакету возможностей: 3 дня истории, HRV только ночной — кнопка HRV выключена сразу
-    assert "3 дня" in pg.text("#band-caps") and "разовый замер недоступен" in pg.text("#band-caps"), pg.text("#band-caps")
-    assert pg.p.is_disabled('[data-measure="hrv"]') and "не поддерживается" in pg.text('[data-measure="hrv"]')
+    assert "3 дня" in pg.text("#band-caps") and "разовый HRV снимается через ЭКГ" in pg.text("#band-caps"), pg.text("#band-caps")
+    assert pg.p.locator('[data-measure="hrv"]').count() == 0 and not pg.p.is_disabled('[data-measure="ecg"]')
     assert "не поддерживает" in pg.p.evaluate("() => window.ASPBand.measure('hrv', 3).then(() => 'ok', e => e.message)")
+    # ЭКГ кнопкой: подсказка про палец, затем итог браслета — пульс, HRV (rMSSD) в мс, QT и QRS
+    pg.p.click('[data-measure="ecg"]')
+    pg.p.wait_for_function("() => /металлической части/.test(document.getElementById('band-hint').textContent)", timeout=3000)
+    pg.p.wait_for_function("() => /ЭКГ/.test(document.getElementById('band-results').textContent)", timeout=8000)
+    rt = pg.text("#band-results")
+    assert "HRV 82 мс" in rt and "QT 372 мс" in rt and "QRS 64 мс" in rt and "SDNN 73 мс" in rt, rt
+    ecg = pg.p.evaluate("(() => { const p = JSON.parse(localStorage.getItem('asp_pilot_v1')); const r = Object.values(p.records)[0]; return Object.values(r).map(x => x.band).filter(x => x && x.ecg)[0]; })()")
+    assert ecg["ecg"]["rmssd"] == 82 and ecg["ecg"]["hr"] == 73 and ecg["hrv"] == 82, ecg
+    assert "9301010000000000000000000000000000000000" in pg.p.evaluate("window.__bandTx")   # старт ЭКГ без кривой
     # SpO2 — как у настоящего браслета: 96–97 %
     pg.p.evaluate("() => { window.ASPBand.measure('spo2', 2).then(r => { window.__sp = r; }); return 1; }")
     pg.p.wait_for_function("() => window.__sp", timeout=6000)
@@ -697,10 +718,10 @@ def band_page_web_bluetooth(b):
     tx = pg.p.evaluate("window.__bandTx")
     b8 = [x for x in tx if x.startswith("b8")]
     assert b8 == ["b801010101010000000002020100000002000000", "b801000001010002000201020101000000000001"], b8
-    assert all(x[:2] in ("a1", "a0", "a8", "d0", "80", "89", "df", "e0", "b8") for x in tx), tx
+    assert all(x[:2] in ("a1", "a0", "a8", "d0", "80", "89", "df", "e0", "b8", "93") for x in tx), tx
     assert pg.p.evaluate("window.ASPBand.state().settings.autoTemp") == "on"
     pg.go("/app#/twin", 300)
-    assert "Браслет," in pg.text() and "пульс покоя 52" in pg.text(), pg.text()
+    assert "Браслет," in pg.text() and "пульс покоя 52" in pg.text() and "HRV по ЭКГ (rMSSD) 82 мс" in pg.text(), pg.text()
     pg.check_clean()
     pg.close()
 

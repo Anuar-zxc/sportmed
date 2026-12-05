@@ -61,6 +61,7 @@ final class Lab: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     var settingsRead: [UInt8: [UInt8]] = [:]
     var settingWrites = 0
     var settingAcks = 0
+    var ecgParts: [UInt8] = []
     var stage = "init"
 
     override init() {
@@ -252,6 +253,19 @@ final class Lab: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
                 let r: [String: Any] = ["kind": "ecg_result", "bpm": Int(b[13]), "breath": Int(b[14]), "hrv": Int(b[15]), "qt": Int(b[17]) << 8 | Int(b[16]),
                                         "lead": Int(b[4]), "result8": (5...12).map { Int(b[$0]) }, "progress": Int(b[19])]
                 reading(r, raw: v); session["ecg_result"] = r
+            case 5:
+                // итог ЭКГ частями: байт 4 — номер части, 5 — всего; полезные байты 6–19 (как в SDK, EcgDiagnosis)
+                if b[4] == 1 { ecgParts = [] }
+                ecgParts.append(contentsOf: b[6..<20])
+                log("ecg_part", ["hex": hex(v), "part": Int(b[4]), "of": Int(b[5])])
+                if b[4] == b[5] && ecgParts.count >= 68 {
+                    let p = ecgParts
+                    func le(_ i: Int, _ n: Int) -> Int { (0..<n).reduce(0) { $0 | Int(p[i + $1]) << (8 * $1) } }
+                    // показатели ритма; «диагнозы» и «риски» браслета (байты 1–8, 14–51) не используем — алгоритм не проверен
+                    let r: [String: Any] = ["kind": "ecg_result", "bpm": Int(p[9]), "hrv_index": Int(p[11]), "qt_ms": le(12, 2), "qrs_ms": le(52, 2),
+                                            "sdnn_ms": le(60, 4), "rmssd_ms": le(64, 4), "lead": Int(p[0])]
+                    reading(r, raw: Data(p)); session["ecg_result"] = r
+                }
             case 3: log("ecg_failed", ["hex": hex(v)])
             case 4: log("ecg_done", ["hex": hex(v)])
             default: log("ecg_rx", ["hex": hex(v)])

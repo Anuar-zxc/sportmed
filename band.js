@@ -12,14 +12,17 @@
   var SVC = 'f0080001-0451-4000-b000-000000000000';
   var NOTIFY = 'f0080002-0451-4000-b000-000000000000';
   var WRITE = 'f0080003-0451-4000-b000-000000000000';
-  var ALLOWED = { 0xA1: 1, 0xA0: 1, 0xA8: 1, 0xD0: 1, 0x80: 1, 0x89: 1, 0xDF: 1, 0xE0: 1 };   // DF/E0 — только чтение истории и сна
+  var ALLOWED = { 0xA1: 1, 0xA0: 1, 0xA8: 1, 0xD0: 1, 0x80: 1, 0x89: 1, 0xDF: 1, 0xE0: 1, 0x93: 1 };   // DF/E0 — чтение истории и сна, 93 — замер ЭКГ
   /* Окна замера подобраны на настоящем E500 (04.12.2026): первые ~23 с браслет шлёт нули,
      затем значение «плывёт» и устаивается примерно к 60-й секунде. Поэтому замер — 90 с,
      а итог — медиана последней трети значений. */
   var KINDS = {
     hr: { title: 'Пульс', unit: 'уд/мин', seconds: 90 },
     spo2: { title: 'SpO2', unit: '%', seconds: 70 },
-    hrv: { title: 'HRV', unit: 'мс', seconds: 90 }
+    hrv: { title: 'HRV', unit: 'мс', seconds: 90 },
+    /* ЭКГ (проверено на E500 05.12.2026): 500 Гц, браслет сам заканчивает замер примерно за 40 с контакта
+       и присылает итог: пульс, QT, QRS, SDNN и RMSSD в мс — это и есть разовый HRV. */
+    ecg: { title: 'ЭКГ', unit: 'уд/мин', seconds: 90 }
   };
 
   function hex(b) { return Array.prototype.map.call(b, function (x) { return ('0' + x.toString(16)).slice(-2); }).join(''); }
@@ -44,6 +47,8 @@
     spo2Stop: function () { return new Uint8Array([0x80, 0x02, 0x02]); },
     hrvStart: function () { var b = zeros(20); b[0] = 0x89; b[1] = 7; b[2] = 1; return b; },
     hrvStop: function () { var b = zeros(20); b[0] = 0x89; b[1] = 7; b[2] = 2; return b; },
+    ecgStart: function () { var b = zeros(20); b[0] = 0x93; b[1] = 1; b[2] = 1; return b; },   // байт 3 = 0: без кривой, только показатели
+    ecgStop: function () { var b = zeros(20); b[0] = 0x93; b[1] = 1; b[2] = 2; return b; },
     historyDay: function (day) { var b = zeros(20); b[0] = 0xDF; b[1] = 1; b[3] = day & 0xFF; return b; },   // 5-минутные записи дня (0 — сегодня)
     sleepDay: function (day) { return new Uint8Array([0xE0, day & 0xFF]); }
   };
@@ -96,13 +101,33 @@
       if (b[3] === 2) return { type: 'lowbattery', kind: 'hrv', raw: raw };
       return { type: 'busy', kind: 'hrv', raw: raw };
     }
+    if (h === 0x93 && b.length >= 20 && b[1] === 1) {
+      // ЭКГ (как в SDK Veepoo): байт 3 — 0 частота, 1 состояние раз в секунду, 5 часть итога, 4 конец, 3 сбой
+      var t3 = b[3], dev = b[4] > 127 ? b[4] - 256 : b[4];
+      if (t3 === 0) return { type: 'info', kind: 'ecg', frequency: b[5] << 8 | b[4], raw: raw };
+      if (t3 === 1) {
+        if (dev === -1) return { type: 'busy', kind: 'ecg', raw: raw };
+        if (dev === -4) return { type: 'notworn', kind: 'ecg', raw: raw };
+        if (dev === -3 || dev === 2) return { type: 'charging', kind: 'ecg', raw: raw };
+        if (dev === -17 || dev === 3) return { type: 'lowbattery', kind: 'ecg', raw: raw };
+        var st = { kind: 'ecg', progress: b[19], hrv: b[7] === 255 ? null : b[7], qtc: b[15] << 8 | b[14], raw: raw };
+        if (b[12] !== 0) { st.type = 'nocontact'; return st; }
+        if (b[6] >= 30 && b[6] <= 210) { st.type = 'value'; st.value = b[6]; return st; }
+        st.type = 'wait'; return st;
+      }
+      if (t3 === 5) return { type: 'ecgpart', kind: 'ecg', part: b[4], of: b[5], bytes: Array.prototype.slice.call(b, 6, 20), raw: raw };
+      if (t3 === 4) return { type: 'ecgdone', kind: 'ecg', raw: raw };
+      if (t3 === 3) return { type: 'ecgfail', kind: 'ecg', raw: raw };
+      return { type: 'other', raw: raw };
+    }
     if (h === 0xA7 && b.length >= 20 && b[19] === 2) {
       // пакет возможностей №2 (разбор — по SDK Veepoo): память, режим тренировки, тип HRV
       return { type: 'caps', raw: raw, caps: {
         days: b[2] || null,                                   // сколько дней истории хранит браслет
         sport: b[5] !== 0,                                    // режим тренировки
         hrvAllDay: [3, 4, 6, 7, 8].indexOf(b[8]) > -1,        // HRV за день/ночь в истории
-        hrvOnDemand: b[8] === 7 || b[8] === 8                 // разовый замер HRV по команде
+        hrvOnDemand: b[8] === 7 || b[8] === 8,                // разовый замер HRV по команде
+        ecg: b[15] !== 0                                      // ЭКГ (тип в байте 15; у E500 — 11)
       } };
     }
     if (h === 0xB8 && b.length >= 20 && (b[1] === 1 || b[1] === 2)) {
@@ -303,6 +328,16 @@
     });
   }
 
+  /* Итог ЭКГ из частей (байты 6–19 каждой части, как EcgDiagnosis в SDK). «Диагнозы» и «риски» браслета
+     (байты 1–8 и 14–51) не разбираем: это непроверенный алгоритм производителя, не медицинское заключение. */
+  function ecgResult(parts) {
+    var p = [];
+    parts.slice().sort(function (a, b) { return a.part - b.part; }).forEach(function (x) { p = p.concat(x.bytes); });
+    if (p.length < 68) return null;
+    function le(i, n) { var v = 0; for (var k = n - 1; k >= 0; k--) v = v * 256 + p[i + k]; return v; }
+    return { bpm: p[9], hrvIndex: p[11], qt: le(12, 2), qrs: le(52, 2), sdnn: le(60, 4), rmssd: le(64, 4) };
+  }
+
   /* Итог замера: медиана последней трети значений — к концу окна показания браслета устаиваются */
   function summarize(kind, values) {
     if (!values.length) return null;
@@ -348,7 +383,20 @@
       if (ev.settings.written && settingWait) settingWait();
     }
     else if (ev.type === 'auth' && authWait) { if (ev.ok) { S.device = Object.assign(S.device || {}, { number: ev.deviceNumber, firmware: ev.firmware, mac: ev.mac }); authWait.resolve(ev); } else authWait.reject(new Error('Браслет не принял PIN 0000 (код ' + ev.status + '). Отвяжите его от телефона в приложении GBand и попробуйте снова.')); authWait = null; }
-    else if (ev.type === 'caps') { S.caps = ev.caps; if (!ev.caps.hrvOnDemand) S.unsupported.hrv = true; }
+    else if (ev.type === 'caps') { S.caps = ev.caps; if (!ev.caps.hrvOnDemand) S.unsupported.hrv = true; if (!ev.caps.ecg) S.unsupported.ecg = true; }
+    else if (S.measuring && S.measuring.kind === 'ecg' && ev.kind === 'ecg') {
+      var m = S.measuring; m.replied = true;
+      if (ev.progress != null) m.progress = ev.progress;
+      if (ev.type === 'value') { S.live = ev.value; S.samples.push(ev.value); if (ev.hrv) m.hrv.push(ev.hrv); S.hint = 'Есть контакт — держите палец, не двигайтесь'; }
+      else if (ev.type === 'nocontact') S.hint = 'Коснитесь пальцем другой руки металлической части корпуса браслета и держите, пока идёт замер.';
+      else if (ev.type === 'notworn') S.hint = 'Браслет не на руке — наденьте его плотно, датчиком к коже.';
+      else if (ev.type === 'charging') S.hint = 'Браслет на зарядке — снимите его с зарядки для ЭКГ.';
+      else if (ev.type === 'lowbattery') S.hint = 'Мало заряда для ЭКГ — поставьте браслет на зарядку.';
+      else if (ev.type === 'busy') S.hint = 'Браслет занят автоматическим замером — подождите минуту и повторите.';
+      else if (ev.type === 'ecgpart') { m.parts = m.parts.filter(function (x) { return x.part !== ev.part; }).concat([ev]); }
+      else if (ev.type === 'ecgdone') { m.done = true; finishMeasure(); }
+      else if (ev.type === 'ecgfail') { S.hint = 'Браслет не смог снять ЭКГ — держите палец неподвижно весь замер и повторите.'; finishMeasure(); }
+    }
     else if (ev.type === 'battery') S.battery = ev.percent;
     else if (ev.type === 'steps') S.steps = ev.steps;
     else if (S.measuring && ev.kind === S.measuring.kind) {
@@ -417,9 +465,10 @@
     var k = KINDS[kind]; if (!k) return Promise.reject(new Error('Неизвестный замер'));
     if (S.unsupported[kind]) return Promise.reject(new Error('Этот браслет не поддерживает замер ' + k.title));
     var dur = seconds || k.seconds;
-    S.measuring = { kind: kind, started: Date.now(), seconds: dur }; S.samples = []; S.live = null; S.hint = 'Не двигайте рукой — идёт замер';
+    S.measuring = { kind: kind, started: Date.now(), seconds: dur, parts: [], hrv: [], progress: 0 }; S.samples = []; S.live = null;
+    S.hint = kind === 'ecg' ? 'Коснитесь пальцем другой руки металлической части корпуса браслета и держите' : 'Не двигайте рукой — идёт замер';
     emit();
-    var start = kind === 'hr' ? CMD.hrStart() : kind === 'spo2' ? CMD.spo2Start() : CMD.hrvStart();
+    var start = kind === 'hr' ? CMD.hrStart() : kind === 'spo2' ? CMD.spo2Start() : kind === 'ecg' ? CMD.ecgStart() : CMD.hrvStart();
     return send(start, 'старт: ' + k.title).then(function () {
       return new Promise(function (resolve) {
         tick = setInterval(emit, 1000);
@@ -436,18 +485,31 @@
   function finishMeasure() {
     if (!S.measuring) return null;
     clearTimeout(timer); clearInterval(tick);
-    var kind = S.measuring.kind;
-    var stop = kind === 'hr' ? CMD.hrStop() : kind === 'spo2' ? CMD.spo2Stop() : CMD.hrvStop();
-    send(stop, 'стоп').catch(function () { /* браслет мог уже отключиться */ });
+    var kind = S.measuring.kind, m = S.measuring;
+    var stop = kind === 'hr' ? CMD.hrStop() : kind === 'spo2' ? CMD.spo2Stop() : kind === 'ecg' ? CMD.ecgStop() : CMD.hrvStop();
+    if (!(kind === 'ecg' && m.done)) send(stop, 'стоп').catch(function () { /* браслет мог уже отключиться */ });
     var sum = summarize(kind, S.samples);
-    var resolve = S.measuring.resolve, replied = S.measuring.replied;
+    if (kind === 'ecg') {
+      // ЭКГ засчитываем только с итогом браслета: без него пульс по секундам есть, а HRV нет
+      var ecg = m.done ? ecgResult(m.parts) : null;
+      if (ecg && ecg.bpm >= 30 && ecg.bpm <= 210) {
+        sum = sum || { kind: 'ecg', n: 0, min: ecg.bpm, max: ecg.bpm };
+        sum.value = ecg.bpm; sum.ecg = ecg;
+        if (ecg.rmssd > 0 && ecg.rmssd < 300) sum.rmssd = ecg.rmssd;
+        if (ecg.sdnn > 0 && ecg.sdnn < 300) sum.sdnn = ecg.sdnn;
+      } else {
+        sum = null;
+        if (m.replied && !/зарядке|заряда|занят|не на руке|не смог/.test(S.hint)) S.hint = 'ЭКГ не завершилась: браслету нужно около 40 секунд непрерывного контакта пальца. Повторите.';
+      }
+    }
+    var resolve = m.resolve, replied = m.replied;
     S.measuring = null; S.live = null;
     if (sum) { sum.t = Date.now(); sum.unit = KINDS[kind].unit; sum.title = KINDS[kind].title; S.results.unshift(sum); S.hint = ''; }
     else if (!replied) {
       S.unsupported[kind] = true;
       S.hint = 'Браслет не отвечает на замер ' + KINDS[kind].title + ' — эта модель его не поддерживает.' + (kind === 'hrv' ? ' HRV браслет считает сам ночью; чтение ночных данных — следующий шаг.' : '');
     }
-    else if (!/не на руке|занят|заряда/.test(S.hint)) S.hint = 'Браслет не прислал значений. Проверьте, что он на руке, и повторите.';
+    else if (!/не на руке|занят|заряд|ЭКГ/.test(S.hint)) S.hint = 'Браслет не прислал значений. Проверьте, что он на руке, и повторите.';
     emit();
     if (resolve) resolve(sum);
     return sum;
@@ -535,7 +597,7 @@
     SVC: SVC, NOTIFY: NOTIFY, WRITE: WRITE, KINDS: KINDS, ALLOWED: ALLOWED,
     authPacket: authPacket, CMD: CMD, parse: parse, summarize: summarize, hex: hex,
     crc16: crc16, assembleBlocks: assembleBlocks, parseRecord: parseRecord, decodeDay: decodeDay, summarizeDay: summarizeDay,
-    hourly: hourly, digestHistory: digestHistory, nightOnPacket: nightOnPacket,
+    hourly: hourly, digestHistory: digestHistory, nightOnPacket: nightOnPacket, ecgResult: ecgResult,
     supported: supported, connect: connect, disconnect: disconnect, measure: measure, stop: finishMeasure, refresh: refresh,
     readHistory: readHistory, nightOn: nightOn,
     state: function () { return S; },
