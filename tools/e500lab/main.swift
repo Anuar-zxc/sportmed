@@ -1,6 +1,6 @@
 // E500 Lab — наш софт для браслета E500 (протокол Veepoo по BLE, без приложения производителя).
 //
-// Команды:  scan [сек] · info · hr [сек] · spo2 [сек] · hrv [сек] · steps · battery · history
+// Команды:  scan [сек] · info · hr [сек] · spo2 [сек] · hrv [сек] · ecg [сек] · steps · battery · history
 //           settings (прочитать автоизмерения) · night-on (включить ночной HRV и температуру)
 // Флаги:    --id <UUID>   подключиться к конкретному устройству (иначе — ближайший «E500»)
 //           --out <файл>  сохранить сессию в JSON (для импорта в кабинет)
@@ -17,7 +17,7 @@ setvbuf(stdout, nil, _IONBF, 0)
 let SVC = CBUUID(string: "F0080001-0451-4000-B000-000000000000")
 let NOTIFY = CBUUID(string: "F0080002-0451-4000-B000-000000000000")
 let WRITE = CBUUID(string: "F0080003-0451-4000-B000-000000000000")
-let ALLOWED: Set<UInt8> = [0xA1, 0xA0, 0xA8, 0xD0, 0x80, 0x89, 0xDF, 0xE0]   // всё остальное отправлять нельзя (DF/E0 — чтение истории и сна)
+let ALLOWED: Set<UInt8> = [0xA1, 0xA0, 0xA8, 0xD0, 0x80, 0x89, 0xDF, 0xE0, 0x93]   // всё остальное отправлять нельзя (DF/E0 — чтение истории и сна, 93 — замер ЭКГ)
 
 func hex(_ d: Data) -> String { d.map { String(format: "%02x", $0) }.joined() }
 func now() -> String { ISO8601DateFormatter.string(from: Date(), timeZone: .current, formatOptions: [.withInternetDateTime, .withFractionalSeconds]) }
@@ -87,8 +87,15 @@ final class Lab: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
             stopMeasurement()
             central.cancelPeripheralConnection(p)
         }
-        if ["hr", "spo2", "hrv"].contains(args.cmd) && replies == 0 {
+        if ["hr", "spo2", "hrv", "ecg"].contains(args.cmd) && replies == 0 {
             log("no_response", ["hint": "браслет не ответил на замер — эта модель, похоже, его не поддерживает (E500 молчит на разовый HRV)"])
+        }
+        let ecg = readings.filter { ($0["kind"] as? String) == "ecg" }
+        if !ecg.isEmpty {
+            let hrs = ecg.compactMap { $0["bpm"] as? Int }.sorted(), hrvs = ecg.compactMap { $0["hrv"] as? Int }.sorted()
+            var s: [String: Any] = ["kind": "ecg", "n": ecg.count, "bpm_median": hrs[hrs.count / 2]]
+            if !hrvs.isEmpty { s["hrv_median"] = hrvs[hrvs.count / 2]; s["hrv_values"] = hrvs.count }
+            log("summary", s); session["summary_ecg"] = s
         }
         // итог замера: медиана последней трети значений (первые ~25 с браслет настраивает датчик)
         for kind in ["hr", "spo2", "hrv"] {
@@ -222,8 +229,33 @@ final class Lab: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     func peripheral(_ p: CBPeripheral, didUpdateValueFor ch: CBCharacteristic, error: Error?) {
         guard let v = ch.value, let h = v.first else { return }
         let b = [UInt8](v)
-        if h == 0xD0 || h == 0x80 || h == 0x89 { replies += 1 }
+        if h == 0xD0 || h == 0x80 || h == 0x89 || h == 0x93 { replies += 1 }
         switch h {
+        case 0x93 where b.count >= 20 && b[1] == 1:
+            // ЭКГ (как в SDK Veepoo): байт 3 — тип пакета: 0 частота, 1 состояние раз в секунду, 2 итог, 3 сбой, 4 конец
+            let st = Int8(bitPattern: b[4])
+            switch b[3] {
+            case 0: log("ecg_info", ["hex": hex(v), "frequency": Int(b[5]) << 8 | Int(b[4]), "draw_frequency": Int(b[7]) << 8 | Int(b[6])])
+            case 1:
+                let wear = Int(b[12])
+                var f: [String: Any] = ["hex": hex(v), "device_state": Int(st), "hr": Int(b[5]), "hr_avg": Int(b[6]), "hrv": Int(b[7]), "rr": Int(b[8]), "rr_avg6s": Int(b[9]),
+                                        "br": Int(b[10]), "br_avg": Int(b[11]), "lead_ok": wear == 0, "qtc": Int(b[15]) << 8 | Int(b[14]), "progress": Int(b[19])]
+                if st == -4 { f["hint"] = "браслет не на руке" } else if st == -3 || st == 2 { f["hint"] = "браслет на зарядке" } else if wear != 0 { f["hint"] = "нет контакта: коснитесь пальцем другой руки металлической площадки браслета" }
+                log("ecg_state", f)
+                if wear == 0, (30...210).contains(Int(b[6])) {
+                    var r: [String: Any] = ["kind": "ecg", "bpm": Int(b[6])]
+                    if b[7] != 255 && b[7] != 0 { r["hrv"] = Int(b[7]) }
+                    if b[9] != 0 { r["rr"] = Int(b[9]) }
+                    reading(r, raw: v)
+                }
+            case 2:
+                let r: [String: Any] = ["kind": "ecg_result", "bpm": Int(b[13]), "breath": Int(b[14]), "hrv": Int(b[15]), "qt": Int(b[17]) << 8 | Int(b[16]),
+                                        "lead": Int(b[4]), "result8": (5...12).map { Int(b[$0]) }, "progress": Int(b[19])]
+                reading(r, raw: v); session["ecg_result"] = r
+            case 3: log("ecg_failed", ["hex": hex(v)])
+            case 4: log("ecg_done", ["hex": hex(v)])
+            default: log("ecg_rx", ["hex": hex(v)])
+            }
         case 0xA1 where b.count >= 10:
             let status = Int(b[3])
             var f: [String: Any] = ["hex": hex(v), "status": status, "device_number": Int(b[4]) << 8 | Int(b[5]),
@@ -401,9 +433,10 @@ final class Lab: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
         case "hr": send([0xD0, 0x00], "stop_hr")
         case "spo2": send([0x80, 0x02, 0x02], "stop_spo2")
         case "hrv": var b = [UInt8](repeating: 0, count: 20); b[0] = 0x89; b[1] = 7; b[2] = 2; send(b, "stop_hrv")
+        case "ecg": var b = [UInt8](repeating: 0, count: 20); b[0] = 0x93; b[1] = 1; b[2] = 2; send(b, "stop_ecg")
         default: break
         }
-        if ["hr", "spo2", "hrv"].contains(stage) { stage = "between" }
+        if ["hr", "spo2", "hrv", "ecg"].contains(stage) { stage = "between" }
     }
 
     func run() {
@@ -419,6 +452,9 @@ final class Lab: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
             case "hr": self.measure(hrStart, "hr")
             case "spo2": self.measure([0x80, 0x01, 0x02], "spo2")
             case "hrv": self.measure(hrvStart, "hrv")
+            case "ecg":   // 93 01 01 00: старт ЭКГ без кривой (только пульс, HRV, дыхание, QT)
+                var s = [UInt8](repeating: 0, count: 20); s[0] = 0x93; s[1] = 1; s[2] = 1
+                self.measure(s, "ecg")
             case "history": self.stage = "history"; self.histDay = 0; self.historyDF()
             case "settings": self.stage = "done"; self.finish()          // настройки уже пришли после авторизации
             case "night-on": self.nightOn()
