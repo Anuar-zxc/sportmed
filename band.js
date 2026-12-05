@@ -328,14 +328,32 @@
     });
   }
 
-  /* Итог ЭКГ из частей (байты 6–19 каждой части, как EcgDiagnosis в SDK). «Диагнозы» и «риски» браслета
-     (байты 1–8 и 14–51) не разбираем: это непроверенный алгоритм производителя, не медицинское заключение. */
+  /* Итог ЭКГ из частей (байты 6–19 каждой части, как EcgDiagnosis в SDK).
+     Кроме интервалов браслет присылает собственную автоматическую оценку: отметки ритма (байты 1–8, по 2 бита
+     на отметку, степень 1–3) и индексы 1–99 (байты 14–19). Это непроверенный алгоритм производителя — кабинет
+     показывает его только с пометкой «не диагноз, нужна консультация врача». Расшифровку кодов ритма
+     производитель не публикует, поэтому показываем код и степень, без названия болезни. 32 уровня риска
+     (байты 20–51) без названий не разбираем. */
+  var ECG_RHYTHM_CODES = [11, 12, 13, 14, 21, 22, 23, 33, 34, 42, 52, 63, 64];   // допустимые коды, как в SDK
   function ecgResult(parts) {
     var p = [];
     parts.slice().sort(function (a, b) { return a.part - b.part; }).forEach(function (x) { p = p.concat(x.bytes); });
     if (p.length < 68) return null;
     function le(i, n) { var v = 0; for (var k = n - 1; k >= 0; k--) v = v * 256 + p[i + k]; return v; }
-    return { bpm: p[9], hrvIndex: p[11], qt: le(12, 2), qrs: le(52, 2), sdnn: le(60, 4), rmssd: le(64, 4) };
+    var rhythm = [];
+    for (var i = 0; i < 8; i++) for (var j = 0; j < 4; j++) {
+      var lvl = (p[1 + i] >> (6 - 2 * j)) & 3, code = (i + 1) * 10 + (j + 1);
+      if (lvl && ECG_RHYTHM_CODES.indexOf(code) > -1) rhythm.push({ code: code, level: lvl });
+    }
+    function idx(v) { return v >= 1 && v <= 99 ? v : null; }
+    return {
+      bpm: p[9], hrvIndex: p[11], qt: le(12, 2), qrs: le(52, 2), sdnn: le(60, 4), rmssd: le(64, 4),
+      assessment: {
+        rhythm: rhythm,
+        heartRisk: idx(p[14]), stress: idx(p[15]), fatigue: idx(p[16]),
+        myocarditis: idx(p[17]), chd: idx(p[18]), atherosclerosis: idx(p[19])
+      }
+    };
   }
 
   /* Итог замера: медиана последней трети значений — к концу окна показания браслета устаиваются */

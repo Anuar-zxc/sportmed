@@ -691,8 +691,12 @@ def band_page_web_bluetooth(b):
     pg.p.wait_for_function("() => /ЭКГ/.test(document.getElementById('band-results').textContent)", timeout=8000)
     rt = pg.text("#band-results")
     assert "HRV 82 мс" in rt and "QT 372 мс" in rt and "QRS 64 мс" in rt and "SDNN 73 мс" in rt, rt
+    # оценка браслета — только с пометкой «не диагноз» и советом к врачу; индексы рисков видит врач
+    assert "Анализ браслета — не диагноз" in rt and "консультация врача" in rt and "могут быть неточными" in rt, rt
+    assert "степень лёгкая (код производителя 13)" in rt and "риск миокардита 15" in rt and "усталость 53" in rt, rt
     ecg = pg.p.evaluate("(() => { const p = JSON.parse(localStorage.getItem('asp_pilot_v1')); const r = Object.values(p.records)[0]; return Object.values(r).map(x => x.band).filter(x => x && x.ecg)[0]; })()")
     assert ecg["ecg"]["rmssd"] == 82 and ecg["ecg"]["hr"] == 73 and ecg["hrv"] == 82, ecg
+    assert ecg["ecg"]["assessment"]["rhythm"] == [{"code": 13, "level": 1}] and ecg["ecg"]["assessment"]["stress"] == 42, ecg
     assert "9301010000000000000000000000000000000000" in pg.p.evaluate("window.__bandTx")   # старт ЭКГ без кривой
     # SpO2 — как у настоящего браслета: 96–97 %
     pg.p.evaluate("() => { window.ASPBand.measure('spo2', 2).then(r => { window.__sp = r; }); return 1; }")
@@ -722,6 +726,7 @@ def band_page_web_bluetooth(b):
     assert pg.p.evaluate("window.ASPBand.state().settings.autoTemp") == "on"
     pg.go("/app#/twin", 300)
     assert "Браслет," in pg.text() and "пульс покоя 52" in pg.text() and "HRV по ЭКГ (rMSSD) 82 мс" in pg.text(), pg.text()
+    assert "анализ браслета: браслет отметил возможное отклонение ритма" in pg.text() and "нужна консультация врача" in pg.text()
     pg.check_clean()
     pg.close()
 

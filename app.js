@@ -472,7 +472,7 @@
     athletes: ['Спортсмены', 'Готовность, восстановление и риск каждого спортсмена.'],
     twin: ['Цифровой двойник', 'Все данные одного спортсмена: самочувствие, нагрузка, сон и анализы.'],
     medical: ['Медицинские данные', 'Анализы и показатели носимых устройств.'],
-    band: ['Браслет', 'Браслет E500 по Bluetooth прямо из браузера: пульс, SpO2, HRV, шаги и заряд.'],
+    band: ['Браслет', 'Браслет E500 по Bluetooth прямо из браузера: пульс, SpO2, ЭКГ и HRV, история за 3 дня, шаги и заряд.'],
     analytics: ['AI-аналитика', 'Ранние сигналы, факторы риска и планировщик нагрузки.'],
     models: ['Как работает ИИ', 'Что умеют прогнозы, насколько им доверять и где их пределы — простыми словами.'],
     recommendations: ['Рекомендации', 'Персональные действия на сегодня. Решение принимает специалист.'],
@@ -1389,7 +1389,7 @@
         '</div></section>' +
       '<section class="panel"><div class="panel-head"><div><h2>Результаты этой сессии</h2><p>Первые ~25 секунд браслет настраивает датчик, затем значение устаивается. Итог — медиана последней трети замера</p></div></div><div class="panel-body" id="band-results"><div class="empty">' + icon('heart') + 'Пока нет замеров</div></div></section>' +
       '<details class="panel band-log-wrap"><summary class="panel-head" style="cursor:pointer"><div><h2>Журнал обмена с браслетом</h2><p>Для разработчиков: команды и ответы в шестнадцатеричном виде</p></div></summary><div class="panel-body"><ol class="band-log" id="band-log"></ol></div></details>' +
-      '<div class="note" style="margin-top:4px">' + icon('info', 'icon-sm') + '<span>E500 — потребительский браслет, не медицинское изделие. Его замеры, включая одноканальную ЭКГ, помогают видеть динамику спортсмена, но не заменяют ЭКГ в 12 отведениях, пульсоксиметр и осмотр врача. Автоматические «диагнозы» и «риски», которые браслет присылает после ЭКГ, кабинет не показывает: это непроверенный алгоритм производителя.</span></div>' +
+      '<div class="note" style="margin-top:4px">' + icon('info', 'icon-sm') + '<span>E500 — потребительский браслет, не медицинское изделие. Его замеры, включая одноканальную ЭКГ, помогают видеть динамику спортсмена, но не заменяют ЭКГ в 12 отведениях, пульсоксиметр и осмотр врача. Автоматический анализ, который браслет присылает после ЭКГ, кабинет показывает с пометкой «не диагноз»: это непроверенный алгоритм производителя, по нему нужна консультация врача.</span></div>' +
       footerStrip();
   };
   /* Последний замер браслета за неделю — в профиле спортсмена (режим пилота) */
@@ -1414,6 +1414,7 @@
       else if (b.ecg && b.ecg.hr != null) q.push('пульс по ЭКГ ' + num(b.ecg.hr) + ' уд/мин');
       if (b.spo2 != null) q.push('SpO2 ' + num(b.spo2) + '%');
       if (b.hrv != null) q.push((b.ecg ? 'HRV по ЭКГ (rMSSD) ' : 'HRV ') + num(b.hrv) + ' мс');
+      if (b.ecg && b.ecg.assessment) q.push('анализ браслета: ' + bandAssessmentText(b.ecg.assessment) + ' (не диагноз, нужна консультация врача)');
       if (b.steps != null && !dd) q.push(num(b.steps) + ' шагов');
       out.push('<b>' + (dd ? 'замер' : 'Браслет') + ', ' + fmtFull.format(ds.date) + ':</b> ' + esc(q.join(' · ')));
     }
@@ -1476,7 +1477,7 @@
     var rec = pilotRec(aid, model.isoOf(new Date(r.t)));
     var b = rec.band = rec.band || {};
     if (r.kind === 'ecg') {
-      b.ecg = { hr: r.value, rmssd: r.rmssd != null ? r.rmssd : null, sdnn: r.sdnn != null ? r.sdnn : null, qt: r.ecg.qt, qrs: r.ecg.qrs };
+      b.ecg = { hr: r.value, rmssd: r.rmssd != null ? r.rmssd : null, sdnn: r.sdnn != null ? r.sdnn : null, qt: r.ecg.qt, qrs: r.ecg.qrs, assessment: r.ecg.assessment || null };
       if (r.rmssd != null) b.hrv = r.rmssd;                            // rMSSD по ЭКГ, мс
     } else b[r.kind] = r.value;
     b.ts = r.t;
@@ -1488,11 +1489,39 @@
     r.saved = a.short;
     toast(r.kind === 'ecg' ? 'ЭКГ: пульс ' + num(r.value) + (r.rmssd != null ? ', HRV ' + num(r.rmssd) + ' мс' : '') + ' → ' + a.short : r.title + ' ' + num(r.value) + ' ' + r.unit + ' → ' + a.short);
   }
-  /* Строка ЭКГ в таблице результатов: пульс и HRV (rMSSD) по ЭКГ, интервалы QT/QRS */
+  /* Строка ЭКГ в таблице результатов: пульс и HRV (rMSSD) по ЭКГ, интервалы QT/QRS, под ней — оценка браслета */
   function bandEcgRow(r) {
     return '<tr style="cursor:default"><td class="num">' + bandTime(r.t) + '</td><td>ЭКГ</td><td class="num">пульс <b>' + num(r.value) + '</b>' + (r.rmssd != null ? ' · HRV <b>' + num(r.rmssd) + '</b> мс' : '') + '</td>' +
       '<td class="num">QT ' + num(r.ecg.qt) + ' мс · QRS ' + num(r.ecg.qrs) + ' мс' + (r.sdnn != null ? ' · SDNN ' + num(r.sdnn) + ' мс' : '') + '</td><td class="num">' + r.n + '</td>' +
-      '<td>' + (r.saved ? '<span class="badge ok plain">' + esc(r.saved) + '</span>' : '<span class="muted">—</span>') + '</td></tr>';
+      '<td>' + (r.saved ? '<span class="badge ok plain">' + esc(r.saved) + '</span>' : '<span class="muted">—</span>') + '</td></tr>' +
+      (r.ecg.assessment ? '<tr style="cursor:default"><td colspan="6" style="white-space:normal">' + bandAssessmentHtml(r.ecg.assessment) + '</td></tr>' : '');
+  }
+  /* Автоматическая оценка браслета после ЭКГ — всегда с пометкой «не диагноз» и советом обратиться к врачу.
+     Индексы рисков заболеваний — медицинская информация: их видит роль «Спортивный врач»; тренер — стресс и усталость. */
+  var ECG_LEVEL = { 1: 'лёгкая', 2: 'средняя', 3: 'выраженная' };
+  function bandAssessmentText(x) {
+    var parts = [];
+    parts.push(x.rhythm && x.rhythm.length
+      ? 'браслет отметил возможное отклонение ритма: ' + x.rhythm.map(function (r) { return 'степень ' + ECG_LEVEL[r.level] + ' (код производителя ' + r.code + ')'; }).join(', ')
+      : 'отклонений ритма браслет не отметил');
+    return parts[0];
+  }
+  function bandAssessmentHtml(x) {
+    var idx = [];
+    if (can('labs')) {
+      if (x.heartRisk != null) idx.push('риск сердечных заболеваний ' + x.heartRisk);
+      if (x.myocarditis != null) idx.push('риск миокардита ' + x.myocarditis);
+      if (x.chd != null) idx.push('риск ишемической болезни сердца ' + x.chd);
+      if (x.atherosclerosis != null) idx.push('риск атеросклероза ' + x.atherosclerosis);
+    }
+    if (x.stress != null) idx.push('стресс ' + x.stress);
+    if (x.fatigue != null) idx.push('усталость ' + x.fatigue);
+    return '<div class="note warn band-assess">' + icon('alert', 'icon-sm') + '<span><b>Анализ браслета — не диагноз.</b> ' +
+      'Это автоматическая оценка браслета по одноканальной ЭКГ примерно за 40 секунд. Данные могут быть неточными. ' +
+      '<b>Для любых выводов о здоровье нужна консультация врача</b> и ЭКГ в 12 отведениях.' +
+      '<span class="band-assess-list"><span>Ритм: ' + esc(bandAssessmentText(x)) + (x.rhythm && x.rhythm.length ? '. Расшифровку кодов производитель не публикует — покажите результат врачу.' : '.') + '</span>' +
+      (idx.length ? '<span>Индексы браслета от 1 до 99, чем больше, тем выше: ' + esc(idx.join(' · ')) + '.</span>' : '') +
+      (can('labs') ? '' : '<span class="muted">Индексы рисков заболеваний видит спортивный врач.</span>') + '</span></span></div>';
   }
   function bandPaint(S) {
     var root = document.getElementById('band-root'); if (!root) return;
@@ -1907,7 +1936,7 @@
   RENDER.settings = function () {
     var themeSeg = '<div class="seg" role="group" aria-label="Тема">' + [['light', 'Светлая'], ['dark', 'Тёмная'], ['system', 'Как в системе']].map(function (x) { return '<button type="button" data-theme-set="' + x[0] + '" aria-pressed="' + (state.theme === x[0]) + '">' + x[1] + '</button>'; }).join('') + '</div>';
     var roleSeg = '<div class="seg" role="group" aria-label="Роль">' + Object.keys(ROLES).map(function (k) { return '<button type="button" data-role-set="' + k + '" aria-pressed="' + (state.role === k) + '">' + ROLES[k].title + '</button>'; }).join('') + '</div>';
-    var sources = [['G', 'Garmin', 'Health API · сон, HRV, нагрузка'], ['AH', 'Apple Health', 'HealthKit через приложение спортсмена'], ['P', 'Polar', 'AccessLink · тренировки и пульс'], ['O', 'Oura Ring', 'Сон и восстановление'], ['W', 'Whoop', 'Восстановление и нагрузка'], ['Lab', 'Лабораторная система', 'Импорт результатов анализов'], ['AS', 'Браслет AI Sports', 'Собственное устройство платформы']];
+    var sources = [['G', 'Garmin', 'Health API · сон, HRV, нагрузка'], ['AH', 'Apple Health', 'HealthKit через приложение спортсмена'], ['P', 'Polar', 'AccessLink · тренировки и пульс'], ['O', 'Oura Ring', 'Сон и восстановление'], ['W', 'Whoop', 'Восстановление и нагрузка'], ['Lab', 'Лабораторная система', 'Импорт результатов анализов']];
     var M = [['Готовность и восстановление', 'y', 'y', 'y', 'n'], ['Данные носимых устройств', 'y', 'y', 'y', 'n'], ['Лабораторные анализы', 'y', 'n', 'n', 'n'], ['Журнал травм и болезней', 'y', 'p', 'n', 'n'], ['Ответы чек-ина (детально)', 'n', 'n', 'y', 'n'], ['Статус чек-ина (обобщённо)', 'y', 'p', 'y', 'n'], ['Пользователи, согласия, аудит', 'n', 'n', 'n', 'y']];
     function cell(v) { return v === 'y' ? '<td class="y">' + icon('check', 'icon-sm') + '<span class="sr-only">Да</span></td>' : v === 'p' ? '<td class="p">с согласия</td>' : '<td class="n">—<span class="sr-only">Нет</span></td>'; }
     var wsPanel = '<section class="panel"><div class="panel-head"><div><h2>Моя команда</h2><p>' + (pilot ? '«' + esc(pilot.team.name) + '» · данные хранятся только на этом устройстве' : 'Рабочее пространство пилота для реальной команды') + '</p></div>' + (pilot ? '<span class="badge ice plain">' + icon('users', 'icon-sm') + (isPilot() ? 'Активно' : 'Создано') + '</span>' : '') + '</div><div class="panel-body">' +
@@ -1942,6 +1971,7 @@
         '<div style="display:flex;flex-direction:column;gap:16px">' +
           '<section class="panel"><div class="panel-head"><div><h2>Источники данных</h2><p>' + (isPilot() ? 'Подключены ручной ввод, чек-ин по ссылке и импорт CSV. Носимые устройства — по запросу.' : 'Интеграции запланированы. В демо внешние устройства не подключены.') + '</p></div></div><div class="panel-body">' +
             (isPilot() ? [['CI', 'Чек-ин по ссылке', 'Спортсмен отвечает с телефона, ответ зашифрован'], ['CSV', 'Импорт истории', 'Нагрузка и самочувствие из таблицы'], ['Ru', 'Ввод в кабинете', 'Нагрузка дня, правка журнала']].map(function (s) { return '<div class="source"><span class="si">' + s[0] + '</span><span class="grow"><b>' + s[1] + '</b><span>' + s[2] + '</span></span><span class="badge ok">Активно</span></div>'; }).join('') : '') +
+            '<div class="source"><span class="si">E5</span><span class="grow"><b>Браслет E500</b><span>Раздел «Браслет»: замеры, ЭКГ и HRV, история за 3 дня · Chrome или Edge</span></span><span class="badge ok">Активно</span></div>' +
             sources.map(function (s) { return '<div class="source"><span class="si">' + s[0] + '</span><span class="grow"><b>' + s[1] + '</b><span>' + s[2] + '</span></span><span class="badge mute">Не подключено</span></div>'; }).join('') +
             '<a class="btn btn-ghost btn-sm" style="margin-top:14px" href="mailto:' + EMAIL + '?subject=' + encodeURIComponent('Интеграция источника данных — AI Sports') + '">' + icon('mail', 'icon-sm') + 'Обсудить интеграцию</a></div></section>' +
           '<section class="panel"><div class="panel-head"><div><h2>Матрица доступа</h2><p>Каждая роль видит только нужную ей категорию данных</p></div></div><div class="panel-body table-wrap"><table class="access-table"><thead><tr><th scope="col">Данные</th><th scope="col">Врач</th><th scope="col">Тренер</th><th scope="col">Психолог</th><th scope="col">Админ</th></tr></thead><tbody>' +

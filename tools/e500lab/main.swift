@@ -261,9 +261,14 @@ final class Lab: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
                 if b[4] == b[5] && ecgParts.count >= 68 {
                     let p = ecgParts
                     func le(_ i: Int, _ n: Int) -> Int { (0..<n).reduce(0) { $0 | Int(p[i + $1]) << (8 * $1) } }
-                    // показатели ритма; «диагнозы» и «риски» браслета (байты 1–8, 14–51) не используем — алгоритм не проверен
+                    // показатели ритма + автоматическая оценка браслета (не диагноз: алгоритм производителя не проверен)
+                    let codes = [11, 12, 13, 14, 21, 22, 23, 33, 34, 42, 52, 63, 64]
+                    var rhythm: [[String: Int]] = []
+                    for i in 0..<8 { for j in 0..<4 { let lvl = Int(p[1 + i] >> (6 - 2 * j)) & 3, code = (i + 1) * 10 + j + 1; if lvl > 0 && codes.contains(code) { rhythm.append(["code": code, "level": lvl]) } } }
+                    let assessment: [String: Any] = ["note": "оценка браслета, не диагноз — нужна консультация врача", "rhythm": rhythm,
+                                                     "heart_risk": Int(p[14]), "stress": Int(p[15]), "fatigue": Int(p[16]), "myocarditis": Int(p[17]), "chd": Int(p[18]), "atherosclerosis": Int(p[19])]
                     let r: [String: Any] = ["kind": "ecg_result", "bpm": Int(p[9]), "hrv_index": Int(p[11]), "qt_ms": le(12, 2), "qrs_ms": le(52, 2),
-                                            "sdnn_ms": le(60, 4), "rmssd_ms": le(64, 4), "lead": Int(p[0])]
+                                            "sdnn_ms": le(60, 4), "rmssd_ms": le(64, 4), "lead": Int(p[0]), "band_assessment": assessment]
                     reading(r, raw: Data(p)); session["ecg_result"] = r
                 }
             case 3: log("ecg_failed", ["hex": hex(v)])

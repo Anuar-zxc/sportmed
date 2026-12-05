@@ -813,5 +813,8 @@ body.has-welcome { overflow: hidden; }
 .band-chart .hr { fill: var(--red); }
 .band-chart text { fill: var(--muted); font-size: 10px; text-anchor: middle; }
 #band-hist { display: grid; gap: 12px; }
+.band-assess { margin: 2px 0 6px; text-align: left; font-variant-numeric: normal; white-space: normal; }
+.band-assess * { white-space: normal; }
+.band-assess-list { display: grid; gap: 4px; margin-top: 8px; }
 @media (max-width: 640px) { .band-kinds { grid-template-columns: minmax(0, 1fr); } .band-live-num b { font-size: 44px; } .band-day-kv { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (prefers-reduced-motion: reduce) { .band-bar i, .band-kind { transition: none; } }
