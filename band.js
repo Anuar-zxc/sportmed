@@ -3,14 +3,16 @@
  * там браслет подключает приложение AI Sports.
  *
  * Безопасность: отправляются только команды из белого списка — авторизация с заводским PIN 0000
- * и синхронизация времени, заряд, шаги, замеры пульса, SpO2 и HRV. Команды прошивки (OAD/DFU),
- * канал обновления JieLi и изменение настроек браслета заблокированы. Данные остаются в браузере. */
+ * и синхронизация времени, заряд, шаги, замеры пульса, SpO2 и HRV, чтение истории. Команды прошивки
+ * (OAD/DFU) и канал обновления JieLi заблокированы. Единственная запись настроек — включение ночного
+ * HRV и температуры (nightOn): меняются два флага в пакете, который браслет прислал сам.
+ * Данные остаются в браузере. */
 (function (root) {
   'use strict';
   var SVC = 'f0080001-0451-4000-b000-000000000000';
   var NOTIFY = 'f0080002-0451-4000-b000-000000000000';
   var WRITE = 'f0080003-0451-4000-b000-000000000000';
-  var ALLOWED = { 0xA1: 1, 0xA0: 1, 0xA8: 1, 0xD0: 1, 0x80: 1, 0x89: 1 };
+  var ALLOWED = { 0xA1: 1, 0xA0: 1, 0xA8: 1, 0xD0: 1, 0x80: 1, 0x89: 1, 0xDF: 1, 0xE0: 1 };   // DF/E0 — только чтение истории и сна
   /* Окна замера подобраны на настоящем E500 (04.12.2026): первые ~23 с браслет шлёт нули,
      затем значение «плывёт» и устаивается примерно к 60-й секунде. Поэтому замер — 90 с,
      а итог — медиана последней трети значений. */
@@ -41,8 +43,22 @@
     spo2Start: function () { return new Uint8Array([0x80, 0x01, 0x02]); },
     spo2Stop: function () { return new Uint8Array([0x80, 0x02, 0x02]); },
     hrvStart: function () { var b = zeros(20); b[0] = 0x89; b[1] = 7; b[2] = 1; return b; },
-    hrvStop: function () { var b = zeros(20); b[0] = 0x89; b[1] = 7; b[2] = 2; return b; }
+    hrvStop: function () { var b = zeros(20); b[0] = 0x89; b[1] = 7; b[2] = 2; return b; },
+    historyDay: function (day) { var b = zeros(20); b[0] = 0xDF; b[1] = 1; b[3] = day & 0xFF; return b; },   // 5-минутные записи дня (0 — сегодня)
+    sleepDay: function (day) { return new Uint8Array([0xE0, day & 0xFF]); }
   };
+
+  /* Настройки автоизмерений (пакет B8, как в SDK Veepoo): байт 1 — 2 чтение / 1 запись, байт 19 — индекс.
+     Значения: 0 — не поддерживается, 1 — включено, 2 — выключено. */
+  function settingState(x) { return x === 1 ? 'on' : x === 2 ? 'off' : x === 0 ? 'unsupported' : 'unknown'; }
+  function nightOnPacket(read) {
+    // из пакета, присланного браслетом, — пакет записи: меняются только флаг записи и один байт
+    if (!read || read.length < 20 || read[0] !== 0xB8 || read[1] !== 2) return null;
+    var idx = read[19], pos = idx === 0 ? 12 : idx === 1 ? 4 : -1;     // 0: ночной HRV, 1: температура
+    if (pos < 0 || read[pos] !== 2) return null;                         // уже включено или не поддерживается
+    var w = new Uint8Array(read.subarray(0, 20)); w[1] = 1; w[pos] = 1;
+    return w;
+  }
 
   /* Разбор уведомления браслета → событие */
   function parse(bytes) {
@@ -89,6 +105,14 @@
         hrvOnDemand: b[8] === 7 || b[8] === 8                 // разовый замер HRV по команде
       } };
     }
+    if (h === 0xB8 && b.length >= 20 && (b[1] === 1 || b[1] === 2)) {
+      var set = { index: b[19], written: b[1] === 1 };
+      if (b[19] === 0) { set.autoHr = settingState(b[4]); set.autoBp = settingState(b[5]); set.autoHrv = settingState(b[12]); }
+      else if (b[19] === 1) { set.autoTemp = settingState(b[4]); }
+      return { type: 'settings', settings: set, bytes: new Uint8Array(b.subarray(0, 20)), raw: raw };
+    }
+    if (h === 0xDF) return { type: 'history', part: 'df', end: b.length >= 3 && b[1] === 0xFF && b[2] === 0xFF, raw: raw.length > 80 ? raw.slice(0, 80) + '…' : raw };
+    if (h === 0xE0) return { type: 'history', part: 'e0', end: b.length >= 2 && b[1] === 0, raw: raw };
     if (h === 0xA7 || h === 0xAD || h === 0xB8) return { type: 'functions', raw: raw };
     return { type: 'other', raw: raw };
   }
@@ -150,7 +174,7 @@
       if (i + n > bytes.length) return null;                           // обрезанное поле — запись отбрасывается, как в SDK
       var v = bytes.subarray(i, i + n); i += n;
       switch (tag) {
-        case 0xB1: if (n !== 4 || (!v[0] && !v[1])) return r.time ? r : null; r.time = { hour: v[2], minute: v[3] }; break;
+        case 0xB1: if (n !== 4 || (!v[0] && !v[1])) return r.time ? r : null; r.time = { month: v[0], day: v[1], hour: v[2], minute: v[3] }; break;
         case 0xB2: if (n >= 10) { r.steps = v[0] << 8 | v[1]; r.sport = v[2] << 8 | v[3]; r.distM = v[4] << 8 | v[5]; r.kcal = (v[6] << 8 | v[7]) / 10; r.pose = v[8]; r.wear = v[9]; } break;
         case 0xB3: r.sleepStates = arr(v); break;
         case 0xB4: r.hr = arr(v); break;                                // пульс по PPG, по минутам
@@ -180,33 +204,53 @@
     return r;
   }
 
-  /* Пакеты DF за один день → записи с временем. refDate — дата чтения, dayOffset — 0 сегодня, 1 вчера… */
+  /* Пакеты DF за один день → записи с временем. refDate — дата чтения, dayOffset — 0 сегодня, 1 вчера…
+     Дату берём из самой записи (месяц и число), смещение дня — запасной вариант. */
   function decodeDay(hexPackets, dayOffset, refDate) {
     var packets = hexPackets.map(function (h) { return typeof h === 'string' ? fromHex(h) : h; });
-    var asm = assembleBlocks(packets), base = new Date(refDate || Date.now());
+    var ref = new Date(refDate || Date.now()), asm = assembleBlocks(packets), base = new Date(ref);
     base.setHours(0, 0, 0, 0); base.setDate(base.getDate() - (dayOffset || 0));
     var recs = [];
     asm.blocks.forEach(function (b) {
-      var r = parseRecord(b.payload, b.head.dataType);
-      if (!r || r.time.hour > 23 || r.time.minute > 59) return;
-      var t = new Date(base); t.setHours(r.time.hour, r.time.minute, 0, 0);
+      var r = parseRecord(b.payload, b.head.dataType), tm = r && r.time;
+      if (!r || tm.hour > 23 || tm.minute > 59) return;
+      var t;
+      if (tm.month >= 1 && tm.month <= 12 && tm.day >= 1 && tm.day <= 31) {
+        t = new Date(ref.getFullYear(), tm.month - 1, tm.day, tm.hour, tm.minute);
+        if (t - ref > 2 * 864e5) t.setFullYear(t.getFullYear() - 1);      // запись декабря, прочитанная в январе
+      } else { t = new Date(base); t.setHours(tm.hour, tm.minute, 0, 0); }
       r.t = t.getTime(); delete r.time;
       recs.push(r);
     });
     recs.sort(function (a, b) { return a.t - b.t; });
+    markHrArtifacts(recs);
     return { records: recs, blocks: asm.blocks.length, badBlocks: asm.bad };
+  }
+
+  /* Автозамер пульса E500 — одно значение раз в 10 минут (первая ячейка записи). Одиночный скачок
+     на 50+ уд/мин от соседних замеров (в пределах 30 минут) — артефакт: браслет сняли или сдвинули
+     во время замера (на настоящем браслете 03.12.2026: 74 → 193 → снят, давление 159/113). */
+  function hrOf(r) { var v = (r.hr || []).filter(function (x) { return x >= 30 && x <= 210; }); return v.length ? v.reduce(function (a, b) { return a + b; }, 0) / v.length : null; }
+  function markHrArtifacts(recs) {
+    var pts = recs.map(function (r) { return { r: r, v: hrOf(r) }; }).filter(function (p) { return p.v != null; });
+    pts.forEach(function (p, i) {
+      var nb = [pts[i - 1], pts[i + 1]].filter(function (q) { return q && Math.abs(q.r.t - p.r.t) <= 30 * 60000; });
+      if (nb.length && nb.every(function (q) { return Math.abs(p.v - q.v) > 50; })) p.r.hrArtifact = true;
+    });
   }
 
   function pct(vals, p) { if (!vals.length) return null; var v = vals.slice().sort(function (a, b) { return a - b; }); return v[Math.min(v.length - 1, Math.floor(p * (v.length - 1)))]; }
   function meanOf(v) { return v.length ? v.reduce(function (a, b) { return a + b; }, 0) / v.length : null; }
 
-  /* Сводка дня: шаги, пульс покоя (10-й перцентиль 5-минутных средних в покое), ночные HRV-индекс, SpO2 и температура */
+  /* Сводка дня: шаги, пульс покоя (10-й перцентиль замеров в покое), ночные пульс, HRV-индекс, SpO2 и температура.
+     «Ночь» — с 00:00 до 07:00 этого дня. */
   function summarizeDay(records) {
-    var steps = 0, hr5 = [], night = { hrv: [], spo2: [], temp: [], hr: [] }, wornMin = 0;
+    var steps = 0, hr5 = [], night = { hrv: [], spo2: [], temp: [], hr: [] }, slots = {}, artifacts = 0;
     records.forEach(function (r) {
       steps += r.steps || 0;
-      var hrs = (r.hr || []).filter(function (x) { return x >= 30 && x <= 210; });
-      if (hrs.length) { wornMin += hrs.length; if (!r.steps) hr5.push(meanOf(hrs)); }
+      if (r.hrArtifact) artifacts++;
+      var hrs = r.hrArtifact ? [] : (r.hr || []).filter(function (x) { return x >= 30 && x <= 210; });
+      if (hrs.length) { slots[Math.floor(r.t / 600000)] = 1; if (!r.steps) hr5.push(meanOf(hrs)); }   // замер раз в 10 минут = 10 минут на руке
       var h = new Date(r.t).getHours();
       if (h < 7) {
         (r.hrvIndex || []).forEach(function (x) { if (x > 0) night.hrv.push(x); });
@@ -217,14 +261,46 @@
     });
     var round1 = function (v) { return v == null ? null : Math.round(v * 10) / 10; };
     return {
-      records: records.length, steps: steps, wornHours: round1(wornMin / 60),
+      records: records.length, steps: steps, wornHours: round1(Object.keys(slots).length / 6), hrArtifacts: artifacts,
       restingHr: hr5.length >= 6 ? Math.round(pct(hr5, 0.1)) : null,
-      nightHr: night.hr.length ? Math.round(meanOf(night.hr)) : null,
+      nightHr: night.hr.length ? Math.round(pct(night.hr, 0.5)) : null,
       nightHrvIndex: night.hrv.length >= 6 ? Math.round(meanOf(night.hrv)) : null,
       nightSpo2: night.spo2.length ? Math.round(meanOf(night.spo2)) : null,
       nightSpo2Min: night.spo2.length ? Math.min.apply(null, night.spo2) : null,
       nightTemp: night.temp.length ? round1(meanOf(night.temp)) : null
     };
+  }
+
+  /* Почасовая картина дня для графика и хранения в кабинете (24 строки, пустые часы — null) */
+  function hourly(records) {
+    var H = [];
+    for (var i = 0; i < 24; i++) H.push({ h: i, steps: 0, hr: [], spo2: [], hrv: [], temp: [], n: 0 });
+    records.forEach(function (r) {
+      var o = H[new Date(r.t).getHours()]; o.n++; o.steps += r.steps || 0;
+      if (!r.hrArtifact) (r.hr || []).forEach(function (x) { if (x >= 30 && x <= 210) o.hr.push(x); });
+      (r.spo2 || []).forEach(function (x) { if (x >= 70 && x <= 100) o.spo2.push(x); });
+      (r.hrvIndex || []).forEach(function (x) { if (x > 0) o.hrv.push(x); });
+      if (r.temp != null) o.temp.push(r.temp);
+    });
+    var r1 = function (a) { return a.length ? Math.round(meanOf(a) * 10) / 10 : null; };
+    return H.map(function (o) { return { h: o.h, n: o.n, steps: o.steps, hr: o.hr.length ? Math.round(meanOf(o.hr)) : null, spo2: o.spo2.length ? Math.round(meanOf(o.spo2)) : null, hrv: o.hrv.length ? Math.round(meanOf(o.hrv)) : null, temp: r1(o.temp) }; });
+  }
+
+  function isoDay(t) { var d = new Date(t); return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
+
+  /* Все прочитанные дни → сводки по календарным датам (запись относится к дате из самой записи) */
+  function digestHistory(days, refDate) {
+    var byDate = {};
+    days.forEach(function (d) {
+      var dec = decodeDay(d.df || [], d.day, refDate);
+      dec.records.forEach(function (r) { var k = isoDay(r.t); (byDate[k] = byDate[k] || { recs: [], bad: 0 }).recs.push(r); });
+      if (dec.records.length) byDate[isoDay(dec.records[0].t)].bad += dec.badBlocks;
+      d.blocks = dec.blocks; d.badBlocks = dec.badBlocks;
+    });
+    return Object.keys(byDate).sort().reverse().map(function (k) {
+      var recs = byDate[k].recs.sort(function (a, b) { return a.t - b.t; });
+      return { date: k, summary: summarizeDay(recs), hourly: hourly(recs), badBlocks: byDate[k].bad, first: recs[0].t, last: recs[recs.length - 1].t };
+    });
   }
 
   /* Итог замера: медиана последней трети значений — к концу окна показания браслета устаиваются */
@@ -237,8 +313,9 @@
 
   /* ---------------- Подключение ---------------- */
   var subs = [];
-  var S = { status: 'idle', device: null, battery: null, steps: null, measuring: null, live: null, samples: [], hint: '', results: [], error: '', log: [], unsupported: {} };
+  var S = { status: 'idle', device: null, battery: null, steps: null, measuring: null, live: null, samples: [], hint: '', results: [], error: '', log: [], unsupported: {}, settings: null, history: null };
   var dev = null, notifyCh = null, writeCh = null, authWait = null, timer = null, tick = null;
+  var collector = null, settingsRaw = {}, settingWait = null, lastEmit = 0;
 
   function emit() { subs.forEach(function (f) { try { f(S); } catch (e) { /* подписчик сам отвечает за ошибки */ } }); }
   function note(dir, raw, what) { S.log.unshift({ t: Date.now(), dir: dir, raw: raw, what: what || '' }); S.log.length = Math.min(S.log.length, 40); }
@@ -255,8 +332,22 @@
   function onNotify(e) {
     var dv = e.target.value, b = new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength);
     var ev = parse(b);
+    if (ev.type === 'history') {
+      if (collector && collector.part === ev.part) {
+        collector.packets.push(new Uint8Array(b)); collector.last = Date.now();
+        if (S.history) S.history.packets++;
+        if (ev.end) collector.done();
+      }
+      if (Date.now() - lastEmit > 300) { lastEmit = Date.now(); emit(); }      // сотни пакетов — не перерисовываем на каждый
+      return;
+    }
     note('←', ev.raw, ev.type);
-    if (ev.type === 'auth' && authWait) { if (ev.ok) { S.device = Object.assign(S.device || {}, { number: ev.deviceNumber, firmware: ev.firmware, mac: ev.mac }); authWait.resolve(ev); } else authWait.reject(new Error('Браслет не принял PIN 0000 (код ' + ev.status + '). Отвяжите его от телефона в приложении GBand и попробуйте снова.')); authWait = null; }
+    if (ev.type === 'settings') {
+      if (!ev.settings.written) settingsRaw[ev.settings.index] = ev.bytes;
+      S.settings = Object.assign(S.settings || {}, ev.settings); delete S.settings.index; delete S.settings.written;
+      if (ev.settings.written && settingWait) settingWait();
+    }
+    else if (ev.type === 'auth' && authWait) { if (ev.ok) { S.device = Object.assign(S.device || {}, { number: ev.deviceNumber, firmware: ev.firmware, mac: ev.mac }); authWait.resolve(ev); } else authWait.reject(new Error('Браслет не принял PIN 0000 (код ' + ev.status + '). Отвяжите его от телефона в приложении GBand и попробуйте снова.')); authWait = null; }
     else if (ev.type === 'caps') { S.caps = ev.caps; if (!ev.caps.hrvOnDemand) S.unsupported.hrv = true; }
     else if (ev.type === 'battery') S.battery = ev.percent;
     else if (ev.type === 'steps') S.steps = ev.steps;
@@ -287,7 +378,7 @@
     S.error = ''; S.status = 'connecting'; emit();
     return root.navigator.bluetooth.requestDevice({ filters: [{ namePrefix: 'E500' }, { services: [SVC] }], optionalServices: [SVC] })
       .then(function (d) {
-        dev = d; S.device = { name: d.name || 'E500', id: d.id }; S.unsupported = {}; S.caps = null;
+        dev = d; S.device = { name: d.name || 'E500', id: d.id }; S.unsupported = {}; S.caps = null; S.settings = null; S.history = null; settingsRaw = {};
         d.addEventListener('gattserverdisconnected', onGone);
         return d.gatt.connect();
       })
@@ -322,6 +413,7 @@
   function measure(kind, seconds) {
     if (S.status !== 'connected') return Promise.reject(new Error('Сначала подключите браслет'));
     if (S.measuring) return Promise.reject(new Error('Уже идёт замер'));
+    if (collector) return Promise.reject(new Error('Дождитесь конца чтения истории'));
     var k = KINDS[kind]; if (!k) return Promise.reject(new Error('Неизвестный замер'));
     if (S.unsupported[kind]) return Promise.reject(new Error('Этот браслет не поддерживает замер ' + k.title));
     var dur = seconds || k.seconds;
@@ -361,8 +453,80 @@
     return sum;
   }
 
+  /* Чтение истории: для каждого хранимого дня — 5-минутные записи (DF), затем сон (E0).
+     Конец части — пакет-терминатор или 6 с тишины. Браслет отдаёт день за ~5–15 с. */
+  function collect(part, cmd, what, idleMs) {
+    return new Promise(function (resolve) {
+      var iv = null;
+      var c = collector = { part: part, packets: [], last: Date.now(), done: function () {
+        if (collector !== c) return;
+        clearInterval(iv); collector = null; resolve(c.packets);
+      } };
+      iv = setInterval(function () { if (Date.now() - c.last > idleMs || S.status !== 'connected') c.done(); }, 250);
+      send(cmd, what).catch(function () { c.done(); });
+    });
+  }
+
+  function readHistory() {
+    if (S.status !== 'connected') return Promise.reject(new Error('Сначала подключите браслет'));
+    if (S.measuring) return Promise.reject(new Error('Дождитесь конца замера'));
+    if (S.history && S.history.status === 'reading') return Promise.reject(new Error('История уже читается'));
+    var total = (S.caps && S.caps.days) || 3, days = [], ref = new Date();
+    S.history = { status: 'reading', day: 0, total: total, packets: 0, started: Date.now() };
+    emit();
+    var chain = Promise.resolve();
+    for (var i = 0; i < total; i++) (function (day) {
+      chain = chain.then(function () {
+        S.history.day = day; emit();
+        return collect('df', CMD.historyDay(day), 'история, день −' + day, 6000).then(function (df) {
+          return collect('e0', CMD.sleepDay(day), 'сон, день −' + day, 5000).then(function (e0) {
+            days.push({ day: day, df: df, e0: e0, sleepPackets: e0.filter(function (p) { return p.length >= 2 && p[1] !== 0; }).length });
+          });
+        });
+      });
+    })(i);
+    return chain.then(function () {
+      if (S.status !== 'connected' && days.length < total) throw new Error('Связь прервалась во время чтения истории');
+      var digest = digestHistory(days, ref);
+      S.history = {
+        status: 'done', at: ref.getTime(), days: digest, total: total,
+        packets: days.reduce(function (a, d) { return a + d.df.length + d.e0.length; }, 0),
+        badBlocks: days.reduce(function (a, d) { return a + (d.badBlocks || 0); }, 0),
+        sleepRecorded: days.some(function (d) { return d.sleepPackets > 0; })
+      };
+      emit();
+      return S.history;
+    }).catch(function (err) {
+      S.history = { status: 'error', error: (err && err.message) || 'Не удалось прочитать историю' };
+      emit();
+      throw err;
+    });
+  }
+
+  /* Включить ночной HRV и автоизмерение температуры. Пишется только то, что браслет сам прислал,
+     с двумя изменёнными байтами (см. nightOnPacket); ответ браслета подтверждает запись. */
+  function nightOn() {
+    if (S.status !== 'connected') return Promise.reject(new Error('Сначала подключите браслет'));
+    var writes = [0, 1].map(function (i) { return nightOnPacket(settingsRaw[i]); }).filter(Boolean);
+    if (!settingsRaw[0] || !settingsRaw[1]) return Promise.reject(new Error('Браслет не прислал свои настройки — переподключите его'));
+    if (!writes.length) return Promise.resolve(S.settings);
+    var chain = Promise.resolve();
+    writes.forEach(function (w) {
+      chain = chain.then(function () {
+        return new Promise(function (res, rej) {
+          var to = setTimeout(function () { settingWait = null; rej(new Error('Браслет не подтвердил настройку')); }, 5000);
+          settingWait = function () { clearTimeout(to); settingWait = null; res(); };
+          note('→', hex(w), 'настройка: ' + (w[19] === 0 ? 'ночной HRV' : 'температура'));
+          (writeCh.writeValueWithResponse ? writeCh.writeValueWithResponse(w) : writeCh.writeValue(w)).catch(function (e) { clearTimeout(to); settingWait = null; rej(e); });
+        });
+      });
+    });
+    return chain.then(function () { emit(); return S.settings; });
+  }
+
   function disconnect() {
     if (S.measuring) finishMeasure();
+    if (collector) collector.done();
     try { if (dev && dev.gatt.connected) dev.gatt.disconnect(); } catch (e) { /* уже отключён */ }
     S.status = 'idle'; S.error = ''; emit();
   }
@@ -371,7 +535,9 @@
     SVC: SVC, NOTIFY: NOTIFY, WRITE: WRITE, KINDS: KINDS, ALLOWED: ALLOWED,
     authPacket: authPacket, CMD: CMD, parse: parse, summarize: summarize, hex: hex,
     crc16: crc16, assembleBlocks: assembleBlocks, parseRecord: parseRecord, decodeDay: decodeDay, summarizeDay: summarizeDay,
+    hourly: hourly, digestHistory: digestHistory, nightOnPacket: nightOnPacket,
     supported: supported, connect: connect, disconnect: disconnect, measure: measure, stop: finishMeasure, refresh: refresh,
+    readHistory: readHistory, nightOn: nightOn,
     state: function () { return S; },
     on: function (f) { subs.push(f); return function () { subs = subs.filter(function (x) { return x !== f; }); }; }
   };
