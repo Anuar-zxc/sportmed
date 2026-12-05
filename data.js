@@ -275,9 +275,12 @@
       var d = dayDate(today, i);
       var r = rec[isoOf(d)] || null;
       var hasWell = r && ['readiness', 'fatigue', 'soreness', 'sleep_quality', 'stress', 'mood'].some(function (k) { return r[k] != null; });
+      var bd = r && r.band && r.band.day;    // сводка дня из истории браслета E500
       days.push({
         date: d,
-        hrv: null, rhr: null, resp: null, temp: null,
+        // HRV браслета — собственный индекс E500, а не rMSSD в мс, поэтому в модель HRV он не идёт
+        hrv: null, rhr: bd && bd.restingHr != null ? bd.restingHr : null, resp: null, temp: null,
+        nightTemp: bd && bd.nightTemp != null ? bd.nightTemp : null,
         sleep: r && r.sleep_hours != null ? r.sleep_hours : null,
         load: r && r.srpe != null ? r.srpe : null,
         hi: r && r.hi != null ? r.hi : (r && r.srpe === 0 ? 0 : null),
@@ -311,6 +314,11 @@
       var h7 = windowVals(7, 'hi'), h28 = windowVals(28, 'hi');
       dd.hiRatio = (h7.length >= 4 && h28.length >= 14 && mean(h28) > 0) ? round(mean(h7) / mean(h28), 2) : null;
       dd.hrvBase = null;
+      // личная норма по браслету: пульс покоя и ночная температура за 14 предыдущих дней (нужно ≥4 и ≥3 дня)
+      var prevR = [], prevT = [];
+      for (var q = Math.max(0, k - 14); q < k; q++) { if (days[q].rhr != null) prevR.push(days[q].rhr); if (days[q].nightTemp != null) prevT.push(days[q].nightTemp); }
+      dd.rhrBase = prevR.length >= 4 ? round(mean(prevR), 0) : null;
+      dd.temp = dd.nightTemp != null && prevT.length >= 3 ? round(dd.nightTemp - mean(prevT), 1) : null;
       dd.recovery = null; dd.readiness = null;
       var w = dd.well;
       if (w && w.readiness != null) dd.readiness = Math.round(clamp(w.readiness * 10, 5, 99));
@@ -365,7 +373,7 @@
       var w = d.well;
       s.pilot = true;
       s.known7 = d.known7 || 0;
-      var recentCheckin = !!w || !!(a.days[idx - 1] && a.days[idx - 1].well);
+      var recentCheckin = !!w || !!(a.days[idx - 1] && a.days[idx - 1].well) || d.rhr != null;
       if (!recentCheckin && !d.known7) {
         s.status = 'nodata';
       } else {
@@ -374,14 +382,18 @@
         if (d.sleep != null && d.sleep < 7) flags.push({ k: 'sleep', t: 'Сон ' + fmtHours(d.sleep) });
         if (w && w.readiness != null && w.readiness <= 4) flags.push({ k: 'self', t: 'Самооценка готовности ' + w.readiness + '/10' });
         if (w && w.soreness != null && w.soreness <= 2) flags.push({ k: 'sore', t: 'Выраженная болезненность (' + w.soreness + '/5)' });
+        if (d.rhr != null && d.rhrBase != null && d.rhr >= d.rhrBase + 5) flags.push({ k: 'rhr', t: 'Пульс покоя +' + Math.round(d.rhr - d.rhrBase) + ' уд/мин к личной норме (браслет)' });
+        if (d.temp != null && d.temp >= 0.5) flags.push({ k: 'temp', t: 'Температура ночью +' + String(d.temp).replace('.', ',') + ' °C к норме (браслет)' });
         if (d.rr != null && d.rr >= RR_HIGH) flags.push({ k: 'model', t: 'Модель: риск ×' + String(round(d.rr, 1)).replace('.', ',') + ' к среднему' });
         var kindsP = flags.map(function (f) { return f.k; });
         function hasP(k) { return kindsP.indexOf(k) > -1; }
-        if ((hasP('load') || hasP('hi')) && hasP('model')) s.signal = 'Риск перегрузки';
+        if (hasP('rhr') && hasP('temp')) s.signal = 'Пульс покоя и температура выше нормы — возможное начало болезни';
+        else if ((hasP('load') || hasP('hi')) && hasP('model')) s.signal = 'Риск перегрузки';
         else if (hasP('model')) s.signal = 'Повышенный риск травмы по модели';
         else if (hasP('self') && hasP('sore')) s.signal = 'Плохое самочувствие — нужен разговор со специалистом';
         else if (hasP('self')) s.signal = 'Низкая самооценка готовности';
         else if (hasP('sleep') && hasP('sore')) s.signal = 'Недостаточное восстановление';
+        else if (hasP('rhr')) s.signal = 'Пульс покоя выше личной нормы';
         else s.signal = null;
         if ((d.rr != null && d.rr >= RR_HIGH) || (w && w.readiness != null && w.readiness <= 3) || flags.length >= 3) s.status = 'attention';
         else if (hasP('self') || hasP('sore') || (d.recovery != null && d.recovery < 55)) s.status = 'recovery';

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import tempfile
 import time
@@ -586,9 +587,39 @@ FAKE_E500_JS = r"""
   let hrTimer = null, spTimer = null, k = 0;
   function push(hexs) { const v = H(hexs.padEnd(40, '0')); const dv = new DataView(v.buffer); setTimeout(() => listeners.forEach(f => f({ target: { value: dv } })), 40); }
   const notify = { addEventListener: (t, f) => listeners.push(f), startNotifications: () => Promise.resolve() };
+  // История (DF): записи «тег-длина-значение» блоками по 20-байтным пакетам, CRC-16/MODBUS — как у E500
+  function crc(a) { let c = 0xFFFF; for (const x of a) { c ^= x; for (let j = 0; j < 8; j++) c = c & 1 ? (c >>> 1) ^ 0xA001 : c >>> 1; } return c & 0xFFFF; }
+  const toHex = a => a.map(n => n.toString(16).padStart(2, '0')).join('');
+  function rec(d, h, m, o) {
+    const hrv = [0]; for (let i = 0; i < 50; i++) hrv.push(o.hrv ? 60 + (i % 2 ? 4 : 0) : 0xFF);
+    const sp = [o.spo2 || 0, 0, 0, 0, 0]; while (sp.length < 30) sp.push(0);
+    let r = [0xB1, 4, d.getMonth() + 1, d.getDate(), h, m, 0xB2, 10, (o.steps || 0) >> 8, (o.steps || 0) & 255, 0, 0, 0, 0, 0, 0, 0x33, 1, 0xB4, 5, o.hr || 0, 0, 0, 0, 0, 0xB7, 51].concat(hrv, [0xB9, 30], sp);
+    if (o.temp) { const t = Math.round(o.temp * 10); r = r.concat([0xC3, 4, 0x5e, 0x01, t & 255, t >> 8]); }
+    return r;
+  }
+  function historyDay(day) {
+    const d = new Date(); d.setDate(d.getDate() - day);
+    const recs = [];
+    if (day === 1) {
+      for (let i = 0; i < 42; i++) { const h = Math.floor(i / 6), m = (i % 6) * 10; recs.push(rec(d, h, m, { hr: h === 5 && m === 0 ? 190 : 52 + (i % 4), spo2: 96 + (i % 2), hrv: true, temp: 36.4 })); }
+      for (let i = 0; i < 6; i++) recs.push(rec(d, 10, i * 10, { steps: 800, hr: 95 }));
+    }
+    let n = 0;
+    recs.forEach(r => {
+      n++;
+      const c = crc(r), parts = Math.ceil(r.length / 16);
+      push(toHex([0xDF, n & 255, n >> 8, 0, recs.length & 255, recs.length >> 8, parts, day, 0, 0, r.length, c & 255, c >> 8, 20]));
+      for (let p = 0; p < parts; p++) push(toHex([0xDF, n & 255, n >> 8, p + 1].concat(r.slice(p * 16, p * 16 + 16))));
+    });
+    push('dfffff01');
+  }
+  const settings = { 0: 'b802010101010000000002020200000002000000', 1: 'b802000002010002000201020101000000000001' };
   const write = { writeValueWithResponse: (b) => {
     const x = Array.from(b).map(n => n.toString(16).padStart(2, '0')).join(''); window.__bandTx.push(x);
-    if (b[0] === 0xA1) ['a701000202020100061401020000000100060301', 'a700030400030000030005010001020b05000102', 'a702000100000105010000000100000401020203', 'a702010000000000000000000001000000000004', 'a10000061729007305000001890a2ceafd0c0000'].forEach(push);
+    if (b[0] === 0xA1) ['a701000202020100061401020000000100060301', 'a700030400030000030005010001020b05000102', 'a702000100000105010000000100000401020203', 'a702010000000000000000000001000000000004', settings[0], settings[1], 'a10000061729007305000001890a2ceafd0c0000'].forEach(push);
+    if (b[0] === 0xB8 && b[1] === 1) { settings[b[19]] = 'b802' + x.slice(4); push(x); }   // браслет подтверждает запись тем же пакетом
+    if (b[0] === 0xDF) historyDay(b[3]);
+    if (b[0] === 0xE0) push('e000000' + b[1]);
     if (b[0] === 0xA0) push('a000000063016301');
     if (b[0] === 0xA8) push('a800000d0500');
     if (b[0] === 0xD0 && b[1] === 1) { push('d000'); hrTimer = setInterval(() => push('d0' + (62 + (k++ % 5)).toString(16)), 150); }
@@ -647,8 +678,29 @@ def band_page_web_bluetooth(b):
     pg.p.wait_for_function("() => window.__sp", timeout=6000)
     assert pg.p.evaluate("window.__sp.value") in (96, 97)
     assert not pg.p.is_disabled('[data-measure="hr"]')
+    # история: браслет сообщил, что ночные HRV и температура выключены (как настоящие E500 из коробки)
+    assert pg.p.is_visible("#band-night"), "нет подсказки про выключенные ночные замеры"
+    pg.p.click("#band-history")
+    pg.p.wait_for_function("() => document.querySelectorAll('#band-hist .band-day').length === 1", timeout=15000)
+    h = pg.text("#band-hist")
+    assert "все блоки прошли проверку" in h and "Отброшено замеров пульса со сбоем: 1" in h, h
+    assert "36,4" in h and "Пульс покоя" in h and "4800" in re.sub(r"\s", "", h), h
+    H = pg.p.evaluate("window.ASPBand.state().history")
+    s = H["days"][0]["summary"]
+    assert s["restingHr"] == 52 and s["nightHrvIndex"] == 40 and s["nightTemp"] == 36.4 and s["hrArtifacts"] == 1 and s["nightSpo2Min"] == 96, s
+    assert pg.p.locator("#band-hist svg.band-chart circle.hr").count() >= 8
+    day = pg.p.evaluate("(() => { const p = JSON.parse(localStorage.getItem('asp_pilot_v1')); const r = Object.values(p.records)[0]; return Object.values(r).map(x => x.band && x.band.day).filter(Boolean); })()")
+    assert len(day) == 1 and day[0]["restingHr"] == 52 and day[0]["steps"] == 4800, day
+    # включение ночных замеров: ровно два пакета записи, байты из пакетов браслета
+    pg.p.click("#band-night-on")
+    pg.p.wait_for_function("() => document.getElementById('band-night').hidden", timeout=6000)
+    tx = pg.p.evaluate("window.__bandTx")
+    b8 = [x for x in tx if x.startswith("b8")]
+    assert b8 == ["b801010101010000000002020100000002000000", "b801000001010002000201020101000000000001"], b8
+    assert all(x[:2] in ("a1", "a0", "a8", "d0", "80", "89", "df", "e0", "b8") for x in tx), tx
+    assert pg.p.evaluate("window.ASPBand.state().settings.autoTemp") == "on"
     pg.go("/app#/twin", 300)
-    assert "Браслет," in pg.text() and "пульс" in pg.text()
+    assert "Браслет," in pg.text() and "пульс покоя 52" in pg.text(), pg.text()
     pg.check_clean()
     pg.close()
 

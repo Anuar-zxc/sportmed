@@ -1368,7 +1368,7 @@
             '</div>' +
             '<p class="err" id="band-err" role="alert"></p>' +
             '<p class="band-hint" id="band-caps" hidden></p>' +
-            '<div class="note">' + icon('shield', 'icon-sm') + '<span>Кабинет только читает данные: пульс, SpO2, HRV, шаги и заряд. Прошивку и настройки браслета он не меняет. Перед подключением закройте приложение GBand на телефоне — браслет держит одно соединение.</span></div>' +
+            '<div class="note">' + icon('shield', 'icon-sm') + '<span>Кабинет читает данные: замеры, историю за последние дни, шаги и заряд. Прошивку он не меняет; из настроек может только включить ночные HRV и температуру — и только по вашей кнопке. Перед подключением закройте приложение браслета на телефоне — браслет держит одно соединение.</span></div>' +
           '</div></section>' +
         '<section class="panel" aria-labelledby="band-m-t"><div class="panel-head"><div><h2 id="band-m-t">Замер</h2><p>Браслет плотно на запястье, датчиком к коже</p></div></div>' +
           '<div class="panel-body" style="display:flex;flex-direction:column;gap:14px">' +
@@ -1380,6 +1380,12 @@
             saveBox +
           '</div></section>' +
       '</div>' +
+      '<section class="panel" aria-labelledby="band-h-t"><div class="panel-head"><div><h2 id="band-h-t">Что браслет записал сам</h2><p>Раз в 10 минут — пульс и SpO2, каждые 5 минут — шаги; ночью — HRV-индекс и температура, если они включены. Браслет хранит 3 дня</p></div>' +
+        '<button class="btn btn-primary" type="button" id="band-history" disabled>' + icon('download', 'icon-sm') + 'Забрать историю</button></div>' +
+        '<div class="panel-body" style="display:flex;flex-direction:column;gap:14px">' +
+          '<div class="note warn" id="band-night" hidden>' + icon('moon', 'icon-sm') + '<span><b>Ночные HRV и температура выключены в этом браслете.</b> Без них прогноз готовности опирается только на пульс и самоотчёт. Включение меняет два пункта настроек, как родное приложение браслета; заряд будет расходоваться немного быстрее. <button class="btn btn-ghost btn-sm" type="button" id="band-night-on" style="margin-top:8px">Включить ночные замеры</button></span></div>' +
+          '<div id="band-hist"><div class="empty">' + icon('watch') + 'Подключите браслет и нажмите «Забрать историю»</div></div>' +
+        '</div></section>' +
       '<section class="panel"><div class="panel-head"><div><h2>Результаты этой сессии</h2><p>Первые ~25 секунд браслет настраивает датчик, затем значение устаивается. Итог — медиана последней трети замера</p></div></div><div class="panel-body" id="band-results"><div class="empty">' + icon('heart') + 'Пока нет замеров</div></div></section>' +
       '<details class="panel band-log-wrap"><summary class="panel-head" style="cursor:pointer"><div><h2>Журнал обмена с браслетом</h2><p>Для разработчиков: команды и ответы в шестнадцатеричном виде</p></div></summary><div class="panel-body"><ol class="band-log" id="band-log"></ol></div></details>' +
       '<div class="note" style="margin-top:4px">' + icon('info', 'icon-sm') + '<span>E500 — потребительский браслет, не медицинское изделие. Его замеры помогают видеть динамику спортсмена, но не заменяют ЭКГ, пульсоксиметр и осмотр врача.</span></div>' +
@@ -1387,14 +1393,78 @@
   };
   /* Последний замер браслета за неделю — в профиле спортсмена (режим пилота) */
   function bandLine(a, idx) {
-    var d = a.days.slice(Math.max(0, idx - 6), idx + 1).reverse().filter(function (x) { return x.band; })[0];
-    if (!d) return '';
-    var b = d.band, parts = [];
-    if (b.hr != null) parts.push('пульс ' + num(b.hr) + ' уд/мин');
-    if (b.spo2 != null) parts.push('SpO2 ' + num(b.spo2) + '%');
-    if (b.hrv != null) parts.push('HRV ' + num(b.hrv) + ' мс');
-    if (b.steps != null) parts.push(num(b.steps) + ' шагов');
-    return '<div class="note">' + icon('watch', 'icon-sm') + '<span><b>Браслет, ' + fmtFull.format(d.date) + ':</b> ' + esc(parts.join(' · ') || 'замер без значений') + '. <a href="#/band">Новый замер</a></span></div>';
+    var week = a.days.slice(Math.max(0, idx - 6), idx + 1).reverse();
+    var dd = week.filter(function (x) { return x.band && x.band.day; })[0];                       // сводка дня из истории браслета
+    var ds = week.filter(function (x) { return x.band && (x.band.hr != null || x.band.spo2 != null || x.band.hrv != null); })[0];   // разовый замер
+    if (!dd && !ds) return '';
+    var out = [];
+    if (dd) {
+      var y = dd.band.day, p = [];
+      if (y.restingHr != null) p.push('пульс покоя ' + num(y.restingHr) + ' уд/мин');
+      if (y.nightSpo2 != null) p.push('SpO2 ночью ' + num(y.nightSpo2) + '% (мин. ' + num(y.nightSpo2Min) + '%)');
+      if (y.nightHrvIndex != null) p.push('HRV-индекс браслета ' + num(y.nightHrvIndex));
+      if (y.nightTemp != null) p.push('температура ночью ' + num(y.nightTemp, 1) + ' °C');
+      if (y.steps != null) p.push(num(y.steps) + ' шагов');
+      out.push('<b>Браслет, ' + fmtFull.format(dd.date) + ':</b> ' + esc(p.join(' · ') || 'день без замеров'));
+    }
+    if (ds) {
+      var b = ds.band, q = [];
+      if (b.hr != null) q.push('пульс ' + num(b.hr) + ' уд/мин');
+      if (b.spo2 != null) q.push('SpO2 ' + num(b.spo2) + '%');
+      if (b.hrv != null) q.push('HRV ' + num(b.hrv) + ' мс');
+      if (b.steps != null && !dd) q.push(num(b.steps) + ' шагов');
+      out.push('<b>' + (dd ? 'замер' : 'Браслет') + ', ' + fmtFull.format(ds.date) + ':</b> ' + esc(q.join(' · ')));
+    }
+    return '<div class="note">' + icon('watch', 'icon-sm') + '<span>' + out.join('. ') + '. <a href="#/band">Забрать новые данные</a></span></div>';
+  }
+  /* История браслета → записи пилота: сводка каждого дня в профиль выбранного спортсмена */
+  function bandSaveHistory(H) {
+    if (!isPilot() || !H || !H.days) return 0;
+    var sel = document.getElementById('band-athlete'), aid = (sel && sel.value) || state.bandAthlete || (model.athletes[0] && model.athletes[0].id);
+    var a = aid && byId(aid); if (!a) return 0;
+    var n = 0, st = BAND.state();
+    H.days.forEach(function (d) {
+      var s = d.summary;
+      if (!s.steps && s.wornHours === 0) return;                      // день без данных (браслет лежал) не сохраняем
+      var rec = pilotRec(aid, d.date), b = rec.band = rec.band || {};
+      b.day = { steps: s.steps, wornHours: s.wornHours, restingHr: s.restingHr, nightHr: s.nightHr, nightSpo2: s.nightSpo2, nightSpo2Min: s.nightSpo2Min, nightHrvIndex: s.nightHrvIndex, nightTemp: s.nightTemp, readAt: H.at };
+      if (st.device) b.device = 'E500 ' + (st.device.firmware || '');
+      n++;
+    });
+    if (n) { savePilot(); rebuild(); H.saved = a.short; toast('История браслета: ' + n + ' ' + plural(n, 'день', 'дня', 'дней') + ' → ' + a.short); }
+    return n;
+  }
+  /* Почасовая картина дня: столбики — шаги, точки — пульс (автозамер раз в 10 минут) */
+  function bandDayChart(d) {
+    var W = 480, H = 92, pad = 18, cw = (W - pad * 2) / 24, ms = Math.max.apply(null, d.hourly.map(function (h) { return h.steps; }).concat([1]));
+    var bars = '', dots = '', hrs = d.hourly.filter(function (h) { return h.hr != null; });
+    d.hourly.forEach(function (h, i) {
+      var x = pad + i * cw;
+      if (h.steps) { var bh = Math.max(2, h.steps / ms * 40); bars += '<rect class="st" x="' + (x + 2).toFixed(1) + '" y="' + (H - 16 - bh).toFixed(1) + '" width="' + (cw - 4).toFixed(1) + '" height="' + bh.toFixed(1) + '" rx="2"/>'; }
+      if (h.hr != null) { var y = 8 + (1 - (Math.min(180, Math.max(40, h.hr)) - 40) / 140) * 56; dots += '<circle class="hr" cx="' + (x + cw / 2).toFixed(1) + '" cy="' + y.toFixed(1) + '" r="3.2"><title>' + h.h + ':00 — пульс ' + h.hr + '</title></circle>'; }
+    });
+    var ticks = [0, 6, 12, 18, 23].map(function (h) { return '<text x="' + (pad + h * cw + cw / 2).toFixed(1) + '" y="' + (H - 3) + '">' + h + '</text>'; }).join('');
+    var label = 'Шаги и пульс по часам за ' + d.date + ': ' + num(d.summary.steps) + ' шагов' + (hrs.length ? ', пульс от ' + Math.min.apply(null, hrs.map(function (h) { return h.hr; })) + ' до ' + Math.max.apply(null, hrs.map(function (h) { return h.hr; })) : ', пульс не записан');
+    return '<svg class="band-chart" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + esc(label) + '"><line x1="' + pad + '" x2="' + (W - pad) + '" y1="' + (H - 16) + '" y2="' + (H - 16) + '"/>' + bars + dots + ticks + '</svg>';
+  }
+  function bandHistHtml(H) {
+    if (!H) return '<div class="empty">' + icon('watch') + 'Подключите браслет и нажмите «Забрать историю»</div>';
+    if (H.status === 'reading') return '<div class="band-live"><div class="band-live-meta"><span>Читаю историю: день ' + (H.day + 1) + ' из ' + H.total + '</span><span>' + num(H.packets) + ' пакетов</span></div><div class="band-bar" aria-hidden="true"><i style="transform:scaleX(' + ((H.day + 0.5) / H.total).toFixed(3) + ')"></i></div><p class="muted" style="margin:0;font-size:13px">Не отключайте браслет: обычно это 10–40 секунд.</p></div>';
+    if (H.status === 'error') return '<p class="err">' + esc(H.error) + '</p>';
+    function v(x, u, dec) { return x == null ? '<span class="muted">—</span>' : num(x, dec) + (u ? ' <span class="muted">' + u + '</span>' : ''); }
+    var rows = H.days.map(function (d) {
+      var s = d.summary, dt = new Date(d.date + 'T12:00:00');
+      return '<article class="band-day"><header><b>' + fmtFull.format(dt) + '</b><span class="muted">' + bandTime(d.first).slice(0, 5) + '–' + bandTime(d.last).slice(0, 5) + ' · на руке ' + num(s.wornHours, 1) + ' ч</span></header>' +
+        '<div class="kv band-day-kv"><div><span>Шаги</span><b>' + v(s.steps) + '</b></div><div><span>Пульс покоя</span><b>' + v(s.restingHr, 'уд/мин') + '</b></div><div><span>Пульс ночью</span><b>' + v(s.nightHr, 'уд/мин') + '</b></div><div><span>SpO2 ночью</span><b>' + (s.nightSpo2 == null ? v(null) : num(s.nightSpo2) + '% <span class="muted">мин. ' + num(s.nightSpo2Min) + '%</span>') + '</b></div><div><span>HRV-индекс браслета</span><b>' + v(s.nightHrvIndex) + '</b></div><div><span>Температура ночью</span><b>' + v(s.nightTemp, '°C', 1) + '</b></div></div>' +
+        bandDayChart(d) + '<p class="band-legend" aria-hidden="true"><span><i></i>шаги по часам</span><span><i class="hr"></i>пульс, среднее за час</span><span>часы суток →</span></p>' +
+        (s.hrArtifacts ? '<p class="muted" style="margin:0;font-size:12.5px">Отброшено замеров пульса со сбоем: ' + s.hrArtifacts + ' (браслет сдвинули или сняли во время замера)</p>' : '') +
+        '</article>';
+    }).join('');
+    var head = '<p class="band-hint" style="margin:0">Прочитано ' + num(H.packets) + ' пакетов за ' + H.total + ' ' + plural(H.total, 'день', 'дня', 'дней') + (H.badBlocks ? ', повреждённых блоков отброшено: ' + H.badBlocks : ', все блоки прошли проверку контрольной суммы') + '. ' +
+      (H.sleepRecorded ? 'Сон записан — его разбор появится в следующем обновлении.' : 'Сон браслет не записал: он определяет сон, только если его носить ночью.') +
+      (H.saved ? ' Сохранено в профиль: <b>' + esc(H.saved) + '</b>.' : (isPilot() ? '' : ' В демо-кабинете история не сохраняется.')) + '</p>' +
+      '<p class="muted" style="margin:0;font-size:12.5px">HRV-индекс браслета — собственный показатель E500 по скачкам пульса, не rMSSD в миллисекундах. Сравнивайте его только с нормой этого же спортсмена.</p>';
+    return head + (rows || '<div class="empty">' + icon('watch') + 'Браслет не отдал записей</div>');
   }
   var bandUnsub = null;
   function bandSaveResult(r) {
@@ -1462,6 +1532,16 @@
       }
     }
     document.getElementById('band-hint').textContent = S.hint || '';
+    var reading = !!(S.history && S.history.status === 'reading');
+    var hb = document.getElementById('band-history');
+    if (hb) { hb.disabled = !on || busy || reading; hb.lastChild.textContent = reading ? 'Читаю…' : S.history && S.history.status === 'done' ? 'Забрать ещё раз' : 'Забрать историю'; }
+    var nn = document.getElementById('band-night');
+    if (nn) nn.hidden = !(on && S.settings && (S.settings.autoHrv === 'off' || S.settings.autoTemp === 'off'));
+    var hist = document.getElementById('band-hist');
+    if (hist) {
+      var hk = S.history ? S.history.status + ':' + (S.history.day || 0) + ':' + (S.history.packets || 0) + ':' + (S.history.saved || '') : 'none';
+      if (hist.getAttribute('data-k') !== hk) { hist.setAttribute('data-k', hk); hist.innerHTML = bandHistHtml(S.history); }
+    }
     var res = document.getElementById('band-results');
     res.innerHTML = S.results.length
       ? '<div class="table-wrap"><table class="table"><caption class="sr-only">Замеры браслета за эту сессию</caption><thead><tr><th scope="col">Время</th><th scope="col">Замер</th><th scope="col">Итог</th><th scope="col">Диапазон</th><th scope="col">Значений</th><th scope="col">Профиль</th></tr></thead><tbody>' +
@@ -1481,6 +1561,14 @@
     document.getElementById('band-disconnect').addEventListener('click', function () { BAND.disconnect(); });
     document.getElementById('band-refresh').addEventListener('click', function () { BAND.refresh().catch(function (e) { toast(e.message); }); });
     document.getElementById('band-stop').addEventListener('click', function () { BAND.stop(); });
+    document.getElementById('band-history').addEventListener('click', function () {
+      BAND.readHistory().then(function (H) { bandSaveHistory(H); bandPaint(BAND.state()); }).catch(function (e) { toast(e.message); });
+    });
+    document.getElementById('band-night-on').addEventListener('click', function (ev) {
+      var btn = ev.currentTarget; btn.disabled = true;
+      BAND.nightOn().then(function () { toast('Ночные HRV и температура включены — данные появятся после ночи в браслете'); })
+        .catch(function (e) { toast(e.message); }).then(function () { btn.disabled = false; bandPaint(BAND.state()); });
+    });
     document.querySelectorAll('[data-measure]').forEach(function (b) {
       b.addEventListener('click', function () {
         BAND.measure(b.getAttribute('data-measure')).then(function (r) { if (r) { bandSaveResult(r); bandPaint(BAND.state()); } }).catch(function (e) { toast(e.message); });
