@@ -732,6 +732,32 @@ def band_page_web_bluetooth(b):
 
 
 @test
+def band_import_e500lab_file(b):
+    """Файл E500 Lab с Mac (настоящие пакеты браслета SINO, 05.12.2026) → история в разделе «Браслет» и в профиле спортсмена."""
+    pg = Page(b)
+    create_pilot(pg)
+    pg.go("/app#/band", 300)
+    fx = Path(__file__).parent / "fixtures" / "e500lab-history-sample.json"
+    pg.p.set_input_files("#band-file", str(fx))
+    pg.p.wait_for_function("() => document.querySelectorAll('#band-hist .band-day').length === 1", timeout=5000)
+    h = pg.text("#band-hist")
+    assert "Из файла E500 Lab" in h and "SINO (E500) 00.73.05" in h and "все блоки прошли проверку" in h, h
+    assert "Сон записан (1 пакет)" in h and "36,7" in h, h
+    assert pg.text("#band-status") == "Из файла" and pg.text('[data-b="name"]') == "SINO" and pg.text('[data-b="bat"]') == "76%"
+    rec = pg.p.evaluate("(() => { const p = JSON.parse(localStorage.getItem('asp_pilot_v1')); const r = Object.values(p.records)[0]; return r['2026-12-05'] && r['2026-12-05'].band; })()")
+    assert rec and rec["day"]["nightTemp"] == 36.7 and rec["day"]["nightSpo2"] == 97 and rec["battery"] == 76, rec
+    assert rec["device"] == "SINO (E500) 00.73.05" and rec["source"] == "E500 Lab", rec
+    # чужой JSON — понятная ошибка, ничего не сохраняется
+    bad = Path(tempfile.mkdtemp()) / "other.json"
+    bad.write_text(json.dumps({"tool": "other"}), encoding="utf-8")
+    pg.p.set_input_files("#band-file", str(bad))
+    pg.p.wait_for_timeout(400)
+    assert "Это не файл E500 Lab" in pg.text("body")
+    pg.check_clean()
+    pg.close()
+
+
+@test
 def band_page_without_bluetooth(b):
     """Без Web Bluetooth (Safari, iPhone): понятное объяснение, кнопка неактивна, ошибок нет."""
     pg = Page(b)

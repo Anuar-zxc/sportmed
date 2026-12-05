@@ -1382,7 +1382,8 @@
           '</div></section>' +
       '</div>' +
       '<section class="panel" aria-labelledby="band-h-t"><div class="panel-head"><div><h2 id="band-h-t">Что браслет записал сам</h2><p>Раз в 10 минут — пульс и SpO2, каждые 5 минут — шаги; ночью — HRV-индекс и температура, если они включены. Браслет хранит 3 дня</p></div>' +
-        '<button class="btn btn-primary" type="button" id="band-history" disabled>' + icon('download', 'icon-sm') + 'Забрать историю</button></div>' +
+        '<div style="display:flex;gap:8px;flex-wrap:wrap"><label class="btn btn-ghost" for="band-file" title="JSON-файл, сохранённый E500 Lab на Mac с ключом --out">' + icon('upload', 'icon-sm') + 'Загрузить файл E500 Lab<input type="file" id="band-file" accept=".json,application/json" class="sr-only"></label>' +
+        '<button class="btn btn-primary" type="button" id="band-history" disabled>' + icon('download', 'icon-sm') + 'Забрать историю</button></div></div>' +
         '<div class="panel-body" style="display:flex;flex-direction:column;gap:14px">' +
           '<div class="note warn" id="band-night" hidden>' + icon('moon', 'icon-sm') + '<span><b>Ночные HRV и температура выключены в этом браслете.</b> Без них прогноз готовности опирается только на пульс и самоотчёт. Включение меняет два пункта настроек, как родное приложение браслета; заряд будет расходоваться немного быстрее. <button class="btn btn-ghost btn-sm" type="button" id="band-night-on" style="margin-top:8px">Включить ночные замеры</button></span></div>' +
           '<div id="band-hist"><div class="empty">' + icon('watch') + 'Подключите браслет и нажмите «Забрать историю»</div></div>' +
@@ -1421,7 +1422,11 @@
     return '<div class="note">' + icon('watch', 'icon-sm') + '<span>' + out.join('. ') + '. <a href="#/band">Забрать новые данные</a></span></div>';
   }
   /* История браслета → записи пилота: сводка каждого дня в профиль выбранного спортсмена */
-  function bandSaveHistory(H) {
+  function bandDevLabel(dv) {
+    if (!dv) return 'E500';
+    return (dv.name && dv.name !== 'E500' ? dv.name + ' (E500)' : 'E500') + (dv.firmware ? ' ' + dv.firmware : '');
+  }
+  function bandSaveHistory(H, quiet) {
     if (!isPilot() || !H || !H.days) return 0;
     var sel = document.getElementById('band-athlete'), aid = (sel && sel.value) || state.bandAthlete || (model.athletes[0] && model.athletes[0].id);
     var a = aid && byId(aid); if (!a) return 0;
@@ -1431,10 +1436,12 @@
       if (!s.steps && s.wornHours === 0) return;                      // день без данных (браслет лежал) не сохраняем
       var rec = pilotRec(aid, d.date), b = rec.band = rec.band || {};
       b.day = { steps: s.steps, wornHours: s.wornHours, restingHr: s.restingHr, nightHr: s.nightHr, nightSpo2: s.nightSpo2, nightSpo2Min: s.nightSpo2Min, nightHrvIndex: s.nightHrvIndex, nightTemp: s.nightTemp, readAt: H.at };
-      if (st.device) b.device = 'E500 ' + (st.device.firmware || '');
+      var dv = H.file ? st.fileDevice : st.device;
+      if (dv) b.device = bandDevLabel(dv);
+      if (H.file) b.source = 'E500 Lab';
       n++;
     });
-    if (n) { savePilot(); rebuild(); H.saved = a.short; toast('История браслета: ' + n + ' ' + plural(n, 'день', 'дня', 'дней') + ' → ' + a.short); }
+    if (n) { savePilot(); rebuild(); H.saved = a.short; if (!quiet) toast('История браслета: ' + n + ' ' + plural(n, 'день', 'дня', 'дней') + ' → ' + a.short); }
     return n;
   }
   /* Почасовая картина дня: столбики — шаги, точки — пульс (автозамер раз в 10 минут) */
@@ -1463,14 +1470,15 @@
         (s.hrArtifacts ? '<p class="muted" style="margin:0;font-size:12.5px">Отброшено замеров пульса со сбоем: ' + s.hrArtifacts + ' (браслет сдвинули или сняли во время замера)</p>' : '') +
         '</article>';
     }).join('');
-    var head = '<p class="band-hint" style="margin:0">Прочитано ' + num(H.packets) + ' пакетов за ' + H.total + ' ' + plural(H.total, 'день', 'дня', 'дней') + (H.badBlocks ? ', повреждённых блоков отброшено: ' + H.badBlocks : ', все блоки прошли проверку контрольной суммы') + '. ' +
-      (H.sleepRecorded ? 'Сон записан — его разбор появится в следующем обновлении.' : 'Сон браслет не записал: он определяет сон, только если его носить ночью.') +
+    var fd = H.file && BAND.state().fileDevice;
+    var head = '<p class="band-hint" style="margin:0">' + (fd ? 'Из файла E500 Lab: <b>' + esc(bandDevLabel(fd)) + '</b>' + (fd.mac ? ' · ' + esc(fd.mac) : '') + ', прочитано на Mac ' + esc(fmtFull.format(new Date(H.at))) + ' в ' + bandTime(H.at).slice(0, 5) + '. ' : '') + 'Прочитано ' + num(H.packets) + ' пакетов за ' + H.total + ' ' + plural(H.total, 'день', 'дня', 'дней') + (H.badBlocks ? ', повреждённых блоков отброшено: ' + H.badBlocks : ', все блоки прошли проверку контрольной суммы') + '. ' +
+      (H.sleepRecorded ? 'Сон записан' + (H.sleepPackets ? ' (' + num(H.sleepPackets) + ' ' + plural(H.sleepPackets, 'пакет', 'пакета', 'пакетов') + ')' : '') + ' — его разбор появится в следующем обновлении.' : 'Сон браслет не записал: он определяет сон, только если его носить ночью.') +
       (H.saved ? ' Сохранено в профиль: <b>' + esc(H.saved) + '</b>.' : (isPilot() ? '' : ' В демо-кабинете история не сохраняется.')) + '</p>' +
       '<p class="muted" style="margin:0;font-size:12.5px">HRV-индекс браслета — собственный показатель E500 по скачкам пульса, не rMSSD в миллисекундах. Сравнивайте его только с нормой этого же спортсмена.</p>';
     return head + (rows || '<div class="empty">' + icon('watch') + 'Браслет не отдал записей</div>');
   }
   var bandUnsub = null;
-  function bandSaveResult(r) {
+  function bandSaveResult(r, quiet) {
     if (!isPilot()) return;
     var sel = document.getElementById('band-athlete'), aid = (sel && sel.value) || state.bandAthlete || (model.athletes[0] && model.athletes[0].id);
     var a = aid && byId(aid); if (!a) return;
@@ -1484,10 +1492,11 @@
     var st = BAND.state();
     if (st.steps != null) b.steps = st.steps;
     if (st.battery != null) b.battery = st.battery;
-    if (st.device) b.device = 'E500 ' + (st.device.firmware || '');
+    if (st.device || (r.file && st.fileDevice)) b.device = bandDevLabel(r.file ? st.fileDevice : st.device);
+    if (r.file) b.source = 'E500 Lab';
     savePilot(); rebuild();
     r.saved = a.short;
-    toast(r.kind === 'ecg' ? 'ЭКГ: пульс ' + num(r.value) + (r.rmssd != null ? ', HRV ' + num(r.rmssd) + ' мс' : '') + ' → ' + a.short : r.title + ' ' + num(r.value) + ' ' + r.unit + ' → ' + a.short);
+    if (!quiet) toast(r.kind === 'ecg' ? 'ЭКГ: пульс ' + num(r.value) + (r.rmssd != null ? ', HRV ' + num(r.rmssd) + ' мс' : '') + ' → ' + a.short : r.title + ' ' + num(r.value) + ' ' + r.unit + ' → ' + a.short);
   }
   /* Строка ЭКГ в таблице результатов: пульс и HRV (rMSSD) по ЭКГ, интервалы QT/QRS, под ней — оценка браслета */
   function bandEcgRow(r) {
@@ -1530,10 +1539,11 @@
     st.textContent = on ? (busy ? 'Идёт замер' : 'Подключён') : S.status === 'connecting' ? 'Подключение…' : 'Не подключён';
     st.className = 'badge ' + (on ? 'ok' : S.status === 'connecting' ? 'info' : 'mute');
     function set(k, v) { var el = document.querySelector('[data-b="' + k + '"]'); if (el) el.textContent = v; }
-    var d = S.device || {};
+    var d = S.device || (!on && S.fileDevice) || {};
+    if (!on && S.fileDevice && S.status !== 'connecting') { st.textContent = 'Из файла'; st.className = 'badge info'; }
     set('name', d.name || '—'); set('fw', d.firmware || '—');
     set('bat', S.battery != null ? S.battery + '%' : '—'); set('steps', S.steps != null ? num(S.steps) : '—');
-    document.getElementById('band-dev-sub').textContent = d.mac ? 'Bluetooth LE · № ' + d.number + ' · ' + d.mac : 'Браслет E500 · Bluetooth LE';
+    document.getElementById('band-dev-sub').textContent = d.mac ? (on ? 'Bluetooth LE' : 'Файл E500 Lab') + ' · № ' + d.number + ' · ' + d.mac : 'Браслет E500 · Bluetooth LE';
     var cp = document.getElementById('band-caps');
     if (cp) {
       var c2 = on && S.caps;
@@ -1605,6 +1615,30 @@
     document.getElementById('band-stop').addEventListener('click', function () { BAND.stop(); });
     document.getElementById('band-history').addEventListener('click', function () {
       BAND.readHistory().then(function (H) { bandSaveHistory(H); bandPaint(BAND.state()); }).catch(function (e) { toast(e.message); });
+    });
+    var bf = document.getElementById('band-file');
+    if (bf) bf.addEventListener('change', function () {
+      var file = bf.files && bf.files[0]; bf.value = '';
+      if (!file) return;
+      if (file.size > 8 * 1024 * 1024) { toast('Файл больше 8 МБ — это не сессия E500 Lab'); return; }
+      var rd = new FileReader();
+      rd.onload = function () {
+        var imp;
+        try { imp = BAND.loadLab(BAND.importLab(String(rd.result || ''))); }
+        catch (e) { toast(e instanceof SyntaxError ? 'Файл повреждён: это не JSON' : e.message); return; }
+        if (isPilot()) {
+          var aid = (document.getElementById('band-athlete') || {}).value || state.bandAthlete || (model.athletes[0] && model.athletes[0].id), who = aid && byId(aid), parts = [];
+          var days = bandSaveHistory(imp.history, true);
+          imp.results.forEach(function (r) { bandSaveResult(r, true); });
+          if (who && imp.battery != null) { var rec = pilotRec(aid, model.isoOf(new Date(imp.at))), b = rec.band = rec.band || {}; b.battery = imp.battery; b.device = bandDevLabel(imp.device); b.source = 'E500 Lab'; savePilot(); }
+          if (days) parts.push(days + ' ' + plural(days, 'день', 'дня', 'дней') + ' истории');
+          if (imp.results.length) parts.push(imp.results.length + ' ' + plural(imp.results.length, 'замер', 'замера', 'замеров'));
+          toast(parts.length ? bandDevLabel(imp.device) + ': ' + parts.join(' и ') + ' → ' + (who ? who.short : 'профиль') : 'В файле нет дней с данными — сохранять нечего');
+        } else toast('Файл открыт. Чтобы сохранить данные в профиль, создайте «Мою команду» в настройках');
+        bandPaint(BAND.state());
+      };
+      rd.onerror = function () { toast('Не удалось прочитать файл'); };
+      rd.readAsText(file);
     });
     document.getElementById('band-night-on').addEventListener('click', function (ev) {
       var btn = ev.currentTarget; btn.disabled = true;

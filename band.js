@@ -364,6 +364,62 @@
     return { kind: kind, value: Math.round(m), n: values.length, min: Math.min.apply(null, values), max: Math.max.apply(null, values) };
   }
 
+  /* Файл сессии E500 Lab (Mac: `./e500 history|info|hr|spo2|ecg --out файл.json`) → то же, что кабинет
+     получает по Bluetooth: история дней, устройство, заряд, шаги и итоги замеров. Пакеты в файле — сырые
+     уведомления браслета, поэтому история разбирается тем же декодером и проходит ту же проверку CRC. */
+  function importLab(json) {
+    var j = typeof json === 'string' ? JSON.parse(json) : json;
+    if (!j || typeof j !== 'object' || Array.isArray(j) || (j.tool && j.tool !== 'e500lab')) throw new Error('Это не файл E500 Lab');
+    if (!j.history && !j.device && !(j.readings && j.readings.length)) throw new Error('В файле E500 Lab нет данных браслета');
+    var at = Date.parse(j.finished || j.started || '') || Date.now(), ref = new Date(at);
+    var ev = (j.events || []).filter(function (e) { return e && e.type === 'connected' && e.name; })[0];
+    var d = j.device || {};
+    var out = {
+      at: at, command: j.command || '', file: true,
+      device: { name: (ev && ev.name) || 'E500', number: d.device_number || null, firmware: d.firmware || '', mac: d.mac || '', id: j.device_id || '' },
+      battery: null, steps: null, history: null, results: []
+    };
+    (j.readings || []).forEach(function (r) {
+      if (r.kind === 'battery' && r.percent != null) out.battery = r.percent;
+      if (r.kind === 'steps' && r.steps != null) out.steps = r.steps;
+    });
+    var hist = j.history;
+    if (hist && typeof hist === 'object') {
+      var days = [];
+      for (var i = 0; i < 31; i++) {
+        var df = hist['day' + i + '_df'], e0 = hist['day' + i + '_e0'];
+        if (!df && !e0) continue;
+        e0 = (e0 || []).map(fromHex);
+        days.push({ day: i, df: df || [], e0: e0, sleepPackets: e0.filter(function (p) { return p.length >= 2 && p[1] !== 0; }).length });
+      }
+      if (days.length) {
+        out.history = {
+          status: 'done', at: at, file: true, days: digestHistory(days, ref), total: days.length,
+          packets: days.reduce(function (a, x) { return a + x.df.length + x.e0.length; }, 0),
+          badBlocks: days.reduce(function (a, x) { return a + (x.badBlocks || 0); }, 0),
+          sleepRecorded: days.some(function (x) { return x.sleepPackets > 0; }),
+          sleepPackets: days.reduce(function (a, x) { return a + x.sleepPackets; }, 0)
+        };
+      }
+    }
+    ['hr', 'spo2'].forEach(function (k) {
+      var s = j['summary_' + k];
+      if (s && s.value != null) out.results.push({ kind: k, value: s.value, n: s.n || 0, min: s.min != null ? s.min : s.value, max: s.max != null ? s.max : s.value, t: at, unit: KINDS[k].unit, title: KINDS[k].title, file: true });
+    });
+    var e = j.ecg_result;
+    if (e && e.bpm >= 30 && e.bpm <= 210 && e.qt_ms != null) {
+      var a = e.band_assessment || {}, ix = function (v) { return v >= 1 && v <= 99 ? v : null; };
+      var ecg = { bpm: e.bpm, hrvIndex: e.hrv_index, qt: e.qt_ms, qrs: e.qrs_ms, sdnn: e.sdnn_ms, rmssd: e.rmssd_ms,
+        assessment: { rhythm: (a.rhythm || []).filter(function (r) { return ECG_RHYTHM_CODES.indexOf(r.code) > -1 && r.level >= 1 && r.level <= 3; }),
+          heartRisk: ix(a.heart_risk), stress: ix(a.stress), fatigue: ix(a.fatigue), myocarditis: ix(a.myocarditis), chd: ix(a.chd), atherosclerosis: ix(a.atherosclerosis) } };
+      var sum = { kind: 'ecg', value: e.bpm, n: 0, min: e.bpm, max: e.bpm, ecg: ecg, t: at, unit: KINDS.ecg.unit, title: KINDS.ecg.title, file: true };
+      if (e.rmssd_ms > 0 && e.rmssd_ms < 300) sum.rmssd = e.rmssd_ms;
+      if (e.sdnn_ms > 0 && e.sdnn_ms < 300) sum.sdnn = e.sdnn_ms;
+      out.results.push(sum);
+    }
+    return out;
+  }
+
   /* ---------------- Подключение ---------------- */
   var subs = [];
   var S = { status: 'idle', device: null, battery: null, steps: null, measuring: null, live: null, samples: [], hint: '', results: [], error: '', log: [], unsupported: {}, settings: null, history: null };
@@ -444,7 +500,7 @@
     S.error = ''; S.status = 'connecting'; emit();
     return root.navigator.bluetooth.requestDevice({ filters: [{ namePrefix: 'E500' }, { services: [SVC] }], optionalServices: [SVC] })
       .then(function (d) {
-        dev = d; S.device = { name: d.name || 'E500', id: d.id }; S.unsupported = {}; S.caps = null; S.settings = null; S.history = null; settingsRaw = {};
+        dev = d; S.device = { name: d.name || 'E500', id: d.id }; S.unsupported = {}; S.caps = null; S.settings = null; S.history = null; S.fileDevice = null; settingsRaw = {};
         d.addEventListener('gattserverdisconnected', onGone);
         return d.gatt.connect();
       })
@@ -604,6 +660,18 @@
     return chain.then(function () { emit(); return S.settings; });
   }
 
+  /* Показать импортированный файл в разделе «Браслет», пока браслет не подключён по Bluetooth */
+  function loadLab(imp) {
+    if (S.status === 'connected') throw new Error('Отключите браслет, чтобы загрузить файл');
+    S.fileDevice = imp.device; S.fileAt = imp.at;
+    if (imp.history) S.history = imp.history;
+    imp.results.forEach(function (r) { S.results.unshift(r); });
+    if (imp.battery != null) S.battery = imp.battery;
+    if (imp.steps != null) S.steps = imp.steps;
+    emit();
+    return imp;
+  }
+
   function disconnect() {
     if (S.measuring) finishMeasure();
     if (collector) collector.done();
@@ -617,7 +685,7 @@
     crc16: crc16, assembleBlocks: assembleBlocks, parseRecord: parseRecord, decodeDay: decodeDay, summarizeDay: summarizeDay,
     hourly: hourly, digestHistory: digestHistory, nightOnPacket: nightOnPacket, ecgResult: ecgResult,
     supported: supported, connect: connect, disconnect: disconnect, measure: measure, stop: finishMeasure, refresh: refresh,
-    readHistory: readHistory, nightOn: nightOn,
+    readHistory: readHistory, nightOn: nightOn, importLab: importLab, loadLab: loadLab,
     state: function () { return S; },
     on: function (f) { subs.push(f); return function () { subs = subs.filter(function (x) { return x !== f; }); }; }
   };
