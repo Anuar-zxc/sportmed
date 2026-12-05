@@ -732,6 +732,41 @@ def band_page_web_bluetooth(b):
 
 
 @test
+def mobile_menu_and_no_horizontal_scroll(b):
+    """Телефон: меню главной открывается на весь экран (раньше backdrop-filter шапки сжимал его до 48 px), нигде нет прокрутки вбок."""
+    pg = Page(b, mobile=True)
+    pg.go("/", 400)
+    pg.p.mouse.wheel(0, 900)
+    pg.p.wait_for_timeout(200)
+    pg.p.click(".burger")
+    pg.p.wait_for_timeout(350)
+    m = pg.p.evaluate("() => { const r = document.getElementById('mobile-menu').getBoundingClientRect(); return { top: r.top, h: r.height, vh: innerHeight }; }")
+    assert m["h"] > m["vh"] * 0.8 and m["top"] < 80, m
+    assert pg.p.is_visible('#mobile-menu a[href="#pilot"]')
+    pg.p.click('#mobile-menu a[href="#pilot"]')
+    assert pg.p.get_attribute(".burger", "aria-expanded") == "false"
+    wide = lambda: pg.p.evaluate("() => document.documentElement.scrollWidth - document.documentElement.clientWidth")
+    assert wide() <= 0, "главная шире экрана"
+    for path in ["/science", "/journal", "/investors", "/checkin"]:
+        pg.go(path, 300)
+        assert wide() <= 0, path + " шире экрана"
+    pg.check_clean()
+    pg.close()
+    # кабинет: экран входа (браслет не наезжает на логотип) и все разделы демо
+    pg = Page(b, mobile=True, no_profile=True)
+    pg.go("/app", 500)
+    br, st = pg.p.evaluate("() => [document.querySelector('.wc-brand').getBoundingClientRect().bottom, document.querySelector('.wc-stage').getBoundingClientRect().top]")
+    assert st >= br, (br, st)
+    pg.close()
+    pg = Page(b, mobile=True)
+    for r in ["overview", "athletes", "twin", "band", "analytics", "medical", "recommendations", "reports", "models", "settings", "admin", "help", "about"]:
+        pg.go("/app#/" + r, 300)
+        assert wide() <= 0, r + " шире экрана"
+    pg.check_clean()
+    pg.close()
+
+
+@test
 def band_import_e500lab_file(b):
     """Файл E500 Lab с Mac (настоящие пакеты браслета SINO, 05.12.2026) → история в разделе «Браслет» и в профиле спортсмена."""
     pg = Page(b)

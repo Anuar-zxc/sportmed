@@ -324,8 +324,12 @@ body.landing {
   background: #fff; color: var(--ink);
 }
 .landing .page-glow { display: none; }
-.landing .site-header, .landing .site-header.scrolled { background: rgba(255, 255, 255, 0.86); backdrop-filter: saturate(180%) blur(16px); -webkit-backdrop-filter: saturate(180%) blur(16px); border-bottom: 1px solid var(--hair); }
-.landing .header-row { min-height: 64px; }
+.landing { --hdr: 64px; }
+.landing .site-header, .landing .site-header.scrolled { border-bottom: 1px solid var(--hair); }
+.landing .site-header::before, .landing .site-header.scrolled::before { background: rgba(255, 255, 255, 0.86); backdrop-filter: saturate(180%) blur(16px); -webkit-backdrop-filter: saturate(180%) blur(16px); }
+.landing.menu-open .site-header::before { background: #fff; backdrop-filter: none; -webkit-backdrop-filter: none; }
+.landing .mobile-menu { background: #fff; }
+.landing .header-row { min-height: var(--hdr); }
 .landing .top-nav a { font-size: 14px; color: #4a4038; border-radius: 6px; }
 .landing .btn { border-radius: 8px; letter-spacing: -0.01em; }
 .landing .btn-primary { background: var(--esp); color: #fff; box-shadow: none; }

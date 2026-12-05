@@ -217,7 +217,7 @@ button.list-row:hover, a.list-row:hover { background: var(--hover); }
 .flag-line { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 4px; font-size: 12px; color: var(--orange); }
 
 /* table */
-.table-wrap { overflow-x: auto; }
+.table-wrap { position: relative; overflow-x: auto; }   /* relative: скрытые подписи .sr-only в ячейках не растягивают страницу на телефоне */
 .table { width: 100%; border-collapse: collapse; font-size: 14px; }
 .table th { position: sticky; top: 0; padding: 10px 14px; text-align: left; font-size: 12.5px; font-weight: 600; color: var(--muted); background: var(--panel); border-bottom: 1px solid var(--line); white-space: nowrap; }
 .table th button { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: none; color: inherit; font: inherit; }
@@ -258,6 +258,7 @@ button.list-row:hover, a.list-row:hover { background: var(--hover); }
 .rec p { margin: 4px 0 0; font-size: 13.5px; color: var(--text-2); }
 .rec .why { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 6px; }
 .chip { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 8px; background: var(--panel-2); border: 1px solid var(--line); font-size: 12px; color: var(--text-2); white-space: nowrap; }
+@media (max-width: 560px) { .chip { max-width: 100%; height: auto; min-height: 26px; padding: 4px 10px; white-space: normal; } }
 .rec-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; align-items: center; }
 .rec-state { font-size: 12.5px; color: var(--muted); display: inline-flex; align-items: center; gap: 6px; }
 
@@ -325,6 +326,7 @@ button.list-row:hover, a.list-row:hover { background: var(--hover); }
 .setting { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 0; border-top: 1px solid var(--line); }
 .setting:first-child { border-top: 0; padding-top: 0; }
 .setting b { display: block; font-size: 14.5px; font-weight: 600; }
+@media (max-width: 560px) { .setting { flex-wrap: wrap; gap: 10px 16px; } .setting > :first-child { flex: 1 1 200px; min-width: 0; } .setting > :last-child { max-width: 100%; } }
 .setting span.d { display: block; font-size: 13px; color: var(--muted); margin-top: 2px; }
 .source { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-top: 1px solid var(--line); }
 .source:first-child { border-top: 0; padding-top: 0; }
@@ -713,7 +715,12 @@ body.has-welcome { overflow: hidden; }
 .wc-way:first-child span { color: rgba(42, 22, 6, 0.75); }
 .wc-way:first-child b .icon-sm { color: var(--on-accent); }
 .wc-foot { margin: 4px 0 0; font-size: 12px; color: var(--faint); }
-@media (max-width: 860px) { .welcome { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; -webkit-overflow-scrolling: touch; } .wc-left { min-height: 0; padding: 60px 24px 18px; gap: 10px; border-right: 0; border-bottom: 1px solid var(--line); } .wc-stage { width: 240px; } .wc-chip { --r: 118px; padding: 4px 8px 4px 4px; } .wc-chip span { display: none; } .wc-chip b { font-size: 12px; } .wc-chip i { width: 20px; height: 20px; } .wc-tag { display: none; } .wc-form { align-self: start; padding: 22px 20px 40px; } }
+/* Телефон: блок с браслетом — по содержимому (раньше сжимался до ~100 px, и браслет наезжал на логотип), форма — под ним, экран прокручивается */
+@media (max-width: 860px) { .welcome { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto; align-content: start; -webkit-overflow-scrolling: touch; } .wc-left { min-height: auto; padding: 64px 24px 18px; gap: 10px; border-right: 0; border-bottom: 1px solid var(--line); } .wc-stage { width: 240px; } .wc-chip { --r: 118px; padding: 4px 8px 4px 4px; } .wc-chip span { display: none; } .wc-chip b { font-size: 12px; } .wc-chip i { width: 20px; height: 20px; } .wc-tag { display: none; } .wc-form { align-self: start; padding: 22px 20px 40px; } }
+@media (max-width: 860px) { .wc-left { overflow: clip; min-height: max-content; } .wc-stage { flex: none; } }
+@media (max-width: 480px) { .wc-left { padding-top: 60px; } .wc-stage { width: 200px; } .wc-chip { --r: 100px; } }
+/* Таблица ролей шире телефона — прокручивается внутри карточки, а не растягивает страницу */
+@media (max-width: 640px) { .access-table { position: relative; display: block; max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; } }
 @media (prefers-reduced-motion: reduce) { .wc-band, .wc-ring, .wc-chip, .wc-orbit circle, .wc-dot::after { animation: none !important; } }
 
 /* ======================= Живые элементы ======================= */
