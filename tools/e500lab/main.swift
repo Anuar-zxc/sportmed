@@ -1,12 +1,14 @@
 // E500 Lab — наш софт для браслета E500 (протокол Veepoo по BLE, без приложения производителя).
 //
 // Команды:  scan [сек] · info · hr [сек] · spo2 [сек] · hrv [сек] · steps · battery · history
+//           settings (прочитать автоизмерения) · night-on (включить ночной HRV и температуру)
 // Флаги:    --id <UUID>   подключиться к конкретному устройству (иначе — ближайший «E500»)
 //           --out <файл>  сохранить сессию в JSON (для импорта в кабинет)
 //
 // Безопасность: инструмент отправляет только белый список команд (авторизация с PIN 0000 и
-// синхронизация времени, батарея, шаги, замеры пульса/SpO2/HRV). Команды прошивки (OAD/DFU A2),
-// канал обновления JieLi (AE00/AE01) и любые настройки устройства заблокированы в коде.
+// синхронизация времени, батарея, шаги, замеры пульса/SpO2/HRV, чтение истории). Команды прошивки
+// (OAD/DFU A2) и канал обновления JieLi (AE00/AE01) заблокированы в коде. Единственная запись
+// настроек — night-on: два флага автоизмерений в пакете, который браслет сам прислал (sendSetting).
 import CoreBluetooth
 import Foundation
 
@@ -55,6 +57,10 @@ final class Lab: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     var histLast = Date()
     var histPackets: [String] = []
     var histTimer: Timer?
+    // настройки автоизмерений (пакеты B8: индекс 0 и 1 в байте 19)
+    var settingsRead: [UInt8: [UInt8]] = [:]
+    var settingWrites = 0
+    var settingAcks = 0
     var stage = "init"
 
     override init() {
@@ -236,6 +242,12 @@ final class Lab: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
         case 0xE0 where histPhase == "e0":
             histLast = Date(); histPackets.append(hex(v))
             if b.count >= 2 && b[1] == 0 { histStep() }
+        case 0xB8 where b.count >= 20:
+            log("function_packet", ["hex": hex(v)])
+            var fp = (session["function_packets"] as? [String]) ?? []; fp.append(hex(v)); session["function_packets"] = fp
+            if b[1] == 2 { settingsRead[b[19]] = b }                 // 2 = чтение, 1 = ответ на запись
+            log(b[1] == 1 ? "settings_written" : "settings", decodeSettings(b))
+            if b[1] == 1 && stage == "night-on" { settingAcks += 1; if settingAcks >= settingWrites { next() } }
         case 0xA7, 0xAD, 0xB8:
             log("function_packet", ["hex": hex(v)])
             var fp = (session["function_packets"] as? [String]) ?? []; fp.append(hex(v)); session["function_packets"] = fp
@@ -327,6 +339,52 @@ final class Lab: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
         log("reading", x)
     }
 
+    // MARK: настройки автоизмерений
+    // Пакет B8 (как в SDK Veepoo): байт 1 — 2 чтение / 1 запись, байт 19 — индекс пакета.
+    // Значения функций: 0 — не поддерживается, 1 — включено, 2 — выключено.
+    func decodeSettings(_ b: [UInt8]) -> [String: Any] {
+        func st(_ x: UInt8) -> String { x == 1 ? "on" : x == 2 ? "off" : x == 0 ? "unsupported" : "unknown(\(x))" }
+        var f: [String: Any] = ["index": Int(b[19]), "hex": hex(Data(b))]
+        if b[19] == 0 {
+            f["auto_hr"] = st(b[4]); f["auto_bp"] = st(b[5]); f["low_spo2_alert"] = st(b[10])
+            f["wear_detect"] = st(b[11]); f["auto_hrv"] = st(b[12]); f["ppg"] = st(b[16])
+        } else if b[19] == 1 {
+            f["auto_temperature"] = st(b[4]); f["temperature_unit"] = b[5] == 1 ? "C" : "F?"
+            f["stress"] = st(b[9]); f["blood_glucose"] = st(b[7])
+        }
+        return f
+    }
+
+    // Включает ночной HRV (пакет 0, байт 12) и автоизмерение температуры (пакет 1, байт 4).
+    // Берём пакет, который браслет сам прислал, и меняем только флаг записи и нужный байт —
+    // остальные настройки браслета остаются как были.
+    func nightOn() {
+        stage = "night-on"
+        guard let p0 = settingsRead[0], let p1 = settingsRead[1] else { fail("браслет не прислал свои настройки (B8) — запись отменена"); return }
+        var writes: [([UInt8], String)] = []
+        if p0[12] == 2 { var w = p0; w[1] = 1; w[12] = 1; writes.append((w, "enable_auto_hrv")) }
+        else { log("already", ["auto_hrv": p0[12] == 1 ? "on" : "unsupported"]) }
+        if p1[4] == 2 { var w = p1; w[1] = 1; w[4] = 1; writes.append((w, "enable_auto_temperature")) }
+        else { log("already", ["auto_temperature": p1[4] == 1 ? "on" : "unsupported"]) }
+        if writes.isEmpty { next(); return }
+        settingWrites = writes.count
+        for (i, (w, purpose)) in writes.enumerated() {
+            DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * 0.8) { self.sendSetting(w, purpose) }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
+            if self.stage == "night-on" { self.log("settings_no_ack", ["acks": self.settingAcks, "writes": self.settingWrites]); self.next() }
+        }
+    }
+
+    func sendSetting(_ bytes: [UInt8], _ purpose: String) {
+        // единственная запись настроек: только B8, только 20 байт, только пакет, полученный от браслета
+        guard bytes.count == 20, bytes[0] == 0xB8, bytes[1] == 1, let orig = settingsRead[bytes[19]],
+              zip(bytes, orig).enumerated().filter({ $0.element.0 != $0.element.1 }).allSatisfy({ (bytes[19] == 0 ? [1, 12] : [1, 4]).contains($0.offset) }),
+              let p = target, let w = writeChar else { log("blocked", ["purpose": purpose, "hex": hex(Data(bytes))]); return }
+        p.writeValue(Data(bytes), for: w, type: w.properties.contains(.write) ? .withResponse : .withoutResponse)
+        log("tx", ["purpose": purpose, "hex": hex(Data(bytes))])
+    }
+
     // MARK: сценарии
 
     var queue: [() -> Void] = []
@@ -362,6 +420,8 @@ final class Lab: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
             case "spo2": self.measure([0x80, 0x01, 0x02], "spo2")
             case "hrv": self.measure(hrvStart, "hrv")
             case "history": self.stage = "history"; self.histDay = 0; self.historyDF()
+            case "settings": self.stage = "done"; self.finish()          // настройки уже пришли после авторизации
+            case "night-on": self.nightOn()
             default: self.fail("неизвестная команда \(self.args.cmd)")
             }
         }
