@@ -11,11 +11,17 @@ let native: NativeWebBluetooth | null = null;
 function setup(): ASPBandApi {
   const g = globalThis as unknown as { navigator?: Record<string, unknown>; ASPBand?: ASPBandApi };
   if (Platform.OS !== 'web') {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const { BleManager } = require('react-native-ble-plx') as { BleManager: new () => BleManagerLike };
-    native = createWebBluetooth(new BleManager());
-    if (!g.navigator) g.navigator = {};
-    g.navigator.bluetooth = native;
+    /* В Expo Go модуля Bluetooth нет — тогда приложение открывается без браслета (демо-данные),
+       чтобы экраны можно было смотреть на телефоне без отдельной сборки. */
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { BleManager } = require('react-native-ble-plx') as { BleManager: new () => BleManagerLike };
+      native = createWebBluetooth(new BleManager());
+      if (!g.navigator) g.navigator = {};
+      g.navigator.bluetooth = native;
+    } catch {
+      native = null;
+    }
   }
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   require('../../../band.js');
