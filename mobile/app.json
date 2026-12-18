@@ -1,0 +1,60 @@
+{
+  "expo": {
+    "name": "SportMed",
+    "slug": "sportmed",
+    "scheme": "sportmed",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "backgroundColor": "#F4F3F1",
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "kz.sportmed.app",
+      "infoPlist": {
+        "NSBluetoothAlwaysUsageDescription": "SportMed подключается к браслету E500, чтобы забирать пульс, HRV, сон и ЭКГ.",
+        "UIBackgroundModes": [
+          "bluetooth-central"
+        ]
+      }
+    },
+    "android": {
+      "package": "kz.sportmed.app",
+      "adaptiveIcon": {
+        "backgroundColor": "#F4F3F1",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "favicon": "./assets/favicon.png",
+      "output": "single"
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-font",
+        {
+          "fonts": []
+        }
+      ],
+      "expo-image",
+      [
+        "react-native-ble-plx",
+        {
+          "isBackgroundEnabled": true,
+          "modes": [
+            "central"
+          ],
+          "neverForLocation": true,
+          "bluetoothAlwaysPermission": "SportMed подключается к браслету E500, чтобы забирать пульс, HRV, сон и ЭКГ."
+        }
+      ]
+    ],
+    "experiments": {
+      "typedRoutes": true
+    }
+  }
+}

@@ -56,3 +56,34 @@ jobs:
           path: tests/artifacts/
           if-no-files-found: ignore
           retention-days: 7
+
+  mobile:
+    name: Приложение (React Native) — типы, линтер, мост браслета
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+
+      - name: Зависимости
+        run: npm ci
+
+      - name: Типы
+        run: npx tsc --noEmit
+
+      - name: Линтер
+        run: npx expo lint
+
+      - name: Мост band.js ↔ нативный Bluetooth
+        run: npm test
+
+      - name: Веб-сборка экранов
+        run: npx expo export --platform web --output-dir dist-web
