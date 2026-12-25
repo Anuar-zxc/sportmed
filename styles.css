@@ -145,7 +145,13 @@ img, svg { display: block; max-width: 100%; }
 a { color: var(--violet); text-decoration-thickness: 1px; text-underline-offset: 3px; }
 a:hover { color: var(--text); }
 button, input, select, textarea { font: inherit; color: inherit; }
-button { cursor: pointer; }
+/* Курсор «рука» на всём, что нажимается: кнопки, кнопки-ссылки и кнопки-подписи (.btn),
+   вкладки, переключатели, выпадающие списки, раскрывашки, флажки, ползунки и выбор файла. */
+button, .btn, [role="button"], [role="tab"], [role="switch"], [role="menuitem"], [role="option"],
+select, summary, label.btn,
+input[type="submit"], input[type="button"], input[type="reset"], input[type="file"],
+input[type="checkbox"], input[type="radio"], input[type="range"] { cursor: pointer; }
+button:disabled, select:disabled, input:disabled, [aria-disabled="true"] { cursor: not-allowed; }
 :focus-visible { outline: 2px solid var(--violet); outline-offset: 2px; border-radius: 6px; }
 ::selection { background: rgba(255, 179, 110, 0.4); }
 h1, h2, h3, .title-xl, .title-l, .title-m, .brand-text b { font-family: var(--font-display); }
