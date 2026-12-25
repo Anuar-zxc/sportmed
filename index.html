@@ -611,7 +611,7 @@
         <div class="roi-cost">
           <label for="roi-cost">Стоимость дня игрока</label>
           <div class="roi-money">
-            <input type="number" id="roi-cost" inputmode="numeric" min="0" step="1000" value="100000" aria-describedby="roi-cost-h">
+            <input type="number" id="roi-cost" inputmode="numeric" min="0" step="1000" value="100000" placeholder="100000" aria-describedby="roi-cost-h">
             <select id="roi-cur" aria-label="Валюта"><option value="KZT" selected>₸</option><option value="RUB">₽</option><option value="USD">$</option></select>
           </div>
           <p class="roi-h" id="roi-cost-h">Зарплата и содержание за день плюс лечение и реабилитация</p>
@@ -730,11 +730,11 @@
       </div>
       <form class="form" id="lead-form" novalidate aria-describedby="form-note">
         <div class="row-2">
-          <div class="field"><label for="f-name">Имя и фамилия <span class="req" aria-hidden="true">*</span></label><input class="input" id="f-name" name="name" type="text" autocomplete="name" required maxlength="120" aria-describedby="e-name"><span class="err" id="e-name" aria-live="polite"></span></div>
+          <div class="field"><label for="f-name">Имя и фамилия <span class="req" aria-hidden="true">*</span></label><input class="input" id="f-name" name="name" type="text" autocomplete="name" required maxlength="120" placeholder="Например, Айгерим Нурланова" aria-describedby="e-name"><span class="err" id="e-name" aria-live="polite"></span></div>
           <div class="field"><label for="f-org">Организация <span class="req" aria-hidden="true">*</span></label><input class="input" id="f-org" name="org" type="text" autocomplete="organization" required maxlength="160" placeholder="Федерация, клуб, центр" aria-describedby="e-org"><span class="err" id="e-org" aria-live="polite"></span></div>
         </div>
         <div class="row-2">
-          <div class="field"><label for="f-email">E-mail <span class="req" aria-hidden="true">*</span></label><input class="input" id="f-email" name="email" type="email" autocomplete="email" inputmode="email" required maxlength="160" aria-describedby="e-email"><span class="err" id="e-email" aria-live="polite"></span></div>
+          <div class="field"><label for="f-email">E-mail <span class="req" aria-hidden="true">*</span></label><input class="input" id="f-email" name="email" type="email" autocomplete="email" inputmode="email" required maxlength="160" placeholder="name@club.kz" aria-describedby="e-email"><span class="err" id="e-email" aria-live="polite"></span></div>
           <div class="field"><label for="f-role">Ваша роль</label><select class="select" id="f-role" name="role"><option value="">Выберите</option><option>Руководство федерации</option><option>Главный тренер / тренерский штаб</option><option>Спортивный врач</option><option>Психолог / нутрициолог</option><option>Инвестор / партнёр</option><option>Другое</option></select></div>
         </div>
         <div class="field"><label for="f-msg">Сообщение</label><textarea class="textarea" id="f-msg" name="message" maxlength="2000" placeholder="Вид спорта, количество спортсменов, сроки"></textarea></div>

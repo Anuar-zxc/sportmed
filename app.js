@@ -2008,7 +2008,7 @@
             '<div class="source"><span class="si">E5</span><span class="grow"><b>Браслет E500</b><span>Раздел «Браслет»: замеры, ЭКГ и HRV, история за 3 дня · Chrome или Edge</span></span><span class="badge ok">Активно</span></div>' +
             sources.map(function (s) { return '<div class="source"><span class="si">' + s[0] + '</span><span class="grow"><b>' + s[1] + '</b><span>' + s[2] + '</span></span><span class="badge mute">Не подключено</span></div>'; }).join('') +
             '<a class="btn btn-ghost btn-sm" style="margin-top:14px" href="mailto:' + EMAIL + '?subject=' + encodeURIComponent('Интеграция источника данных — AI Sports') + '">' + icon('mail', 'icon-sm') + 'Обсудить интеграцию</a></div></section>' +
-          '<section class="panel"><div class="panel-head"><div><h2>Матрица доступа</h2><p>Каждая роль видит только нужную ей категорию данных</p></div></div><div class="panel-body table-wrap"><table class="access-table"><thead><tr><th scope="col">Данные</th><th scope="col">Врач</th><th scope="col">Тренер</th><th scope="col">Психолог</th><th scope="col">Админ</th></tr></thead><tbody>' +
+          '<section class="panel"><div class="panel-head"><div><h2>Матрица доступа</h2><p>Каждая роль видит только нужную ей категорию данных</p></div></div><div class="panel-body table-wrap"><table class="access-table" tabindex="0" aria-label="Матрица доступа по ролям"><thead><tr><th scope="col">Данные</th><th scope="col">Врач</th><th scope="col">Тренер</th><th scope="col">Психолог</th><th scope="col">Админ</th></tr></thead><tbody>' +
             M.map(function (r) { return '<tr><td>' + r[0] + '</td>' + cell(r[1]) + cell(r[2]) + cell(r[3]) + cell(r[4]) + '</tr>'; }).join('') + '</tbody></table></div></section>' +
         '</div>' +
       '</div>' + footerStrip();
@@ -2192,8 +2192,8 @@
       model.athletes.map(function (a) {
         var r = (pilot.records[a.id] || {})[iso] || {};
         return '<div class="tl-row"><label for="tl-r-' + a.id + '">' + esc(a.short) + '</label>' +
-          '<input class="input" id="tl-r-' + a.id + '" data-tl-rpe="' + a.id + '" type="text" inputmode="numeric" maxlength="2" autocomplete="off" value="' + (r.rpe != null ? r.rpe : '') + '" aria-label="RPE: ' + esc(a.short) + '">' +
-          '<input class="input" data-tl-min="' + a.id + '" type="text" inputmode="numeric" maxlength="3" autocomplete="off" value="' + (r.srpe != null && r.rpe ? Math.round(r.srpe / r.rpe) : (r.srpe === 0 ? 0 : '')) + '" aria-label="Минуты: ' + esc(a.short) + '">' +
+          '<input class="input" id="tl-r-' + a.id + '" data-tl-rpe="' + a.id + '" type="text" inputmode="numeric" maxlength="2" autocomplete="off" placeholder="0–10" value="' + (r.rpe != null ? r.rpe : '') + '" aria-label="RPE: ' + esc(a.short) + '">' +
+          '<input class="input" data-tl-min="' + a.id + '" type="text" inputmode="numeric" maxlength="3" autocomplete="off" placeholder="мин" value="' + (r.srpe != null && r.rpe ? Math.round(r.srpe / r.rpe) : (r.srpe === 0 ? 0 : '')) + '" aria-label="Минуты: ' + esc(a.short) + '">' +
           '<output data-tl-out="' + a.id + '" class="num muted">' + (r.srpe != null ? num(r.srpe) : '—') + '</output></div>';
       }).join('') + '</div>' +
       '<span class="err" id="tl-err" role="alert"></span>' +
