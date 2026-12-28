@@ -82,7 +82,10 @@ def test_last_admin_stays(team: Team, admin: Browser) -> None:
     invite(admin, team.email("second"), ["admin"])  # приглашён, но пароля ещё нет — не считается
     for method, body in (("PATCH", {"roles": ["coach"]}), ("PATCH", {"active": False}), ("DELETE", None)):
         assert admin.on_team(method, f"/members/{uid}", body, 409)["error"]["code"] == "last_admin"
-    team.join("third", ["admin"])
+    third = team.join("third", ["admin"]).call("GET", "/session")["user"]["id"]
+    admin.on_team("PATCH", f"/members/{third}", {"active": False}, 204)  # доступ закрыт — тоже не считается
+    assert admin.on_team("DELETE", f"/members/{uid}", None, 409)["error"]["code"] == "last_admin"
+    admin.on_team("PATCH", f"/members/{third}", {"active": True}, 204)
     admin.on_team("PATCH", f"/members/{uid}", {"roles": ["coach"]}, 204)
     admin.on_team("GET", "/members", status=403)  # новые права действуют сразу
 

@@ -35,7 +35,7 @@ const { diff, applyOp, same } = load({});
 
 /* Сервер: те же правила, что в backend/ — номер изменения, видимые поля, отказы */
 function server() {
-  const teams = {}, srv = { view: 'admin+doctor', teams, requests: [], refuse: null, down: false, loseReply: 0, signedOut: false, lag: () => 0 };
+  const teams = {}, srv = { view: 'admin+doctor', teams, requests: [], idle: [], refuse: null, down: false, loseReply: 0, signedOut: false, lag: () => 0 };
   srv.team = (id) => teams[id] || (teams[id] = { rev: 1, athletes: [], records: {}, revs: {}, decisions: {}, consents: {} });
   function state(t, since, hidden) {
     const full = !(since > 0 && since <= t.rev), records = {};
@@ -58,6 +58,7 @@ function server() {
   };
   srv.fetch = (hidden = []) => async (url, opt) => {
     srv.requests.push(opt.method + ' ' + url);
+    if (url.includes('/state?')) srv.idle.push('X-ASP-Poll' in opt.headers);
     await tick();
     if (srv.down) throw new TypeError('fetch failed');
     // ответ готовится сразу, а доходит с задержкой — как в жизни, ответы могут прийти не по порядку
@@ -86,7 +87,7 @@ function server() {
 }
 async function tab(srv, opt = {}) {
   const b = opt.browser || browser(), log = { data: 0, lost: [], rejected: [], status: 0 };
-  const lib = load({ fetch: srv.fetch(opt.hidden), localStorage: b.localStorage, navigator: b.navigator });
+  const lib = load({ fetch: srv.fetch(opt.hidden), localStorage: b.localStorage, navigator: b.navigator, ...opt.page });
   const s = lib.create({ api: '/api', role: () => 'doctor', busy: () => !!opt.busy, writing: () => !!opt.writing, onData: () => log.data++, onStatus: () => log.status++, onLost: (c) => log.lost.push(c), onRejected: (r) => log.rejected.push(...r) });
   await s.me();
   if (opt.open !== false) await s.open(T);
@@ -261,6 +262,27 @@ test('сменили команду, пока правка в пути: ниче
   assert.equal((await last).athletes[0].id, 'a1'); assert.equal(await late, null);
   one.rec('a2', DAY).fatigue = 3; one.s.save(); await one.s.flush();
   assert.deepEqual(copy(one.s.pilot.records), copy(srv.team(T).records));
+});
+
+test('сменили команду, пока ответ на опрос в пути: данные прежней команды не попадают в новую', async () => {
+  const srv = seeded(), one = await tab(srv);
+  srv.write('team2', [{ op: 'athlete.put', id: 'b1', name: 'Другой', pos: '', num: null }]);
+  srv.write(T, [{ op: 'record.patch', athlete: 'a1', day: DAY2, set: { readiness: 1 } }]);
+  srv.lag = (method, url) => (url.includes(T) ? 60 : 0);
+  one.s.sync(); await tick(5);
+  await one.s.open('team2'); await tick(90);
+  assert.deepEqual(copy(one.s.pilot.athletes.map((a) => a.id)), ['b1']);
+  assert.deepEqual(copy(one.s.pilot.records), {});
+});
+
+test('забытая открытая вкладка не продлевает сеанс: опрос без действий помечен', async () => {
+  const on = {}, srv = seeded();
+  const page = { document: { hidden: false, addEventListener: (n, f) => { on[n] = f; } }, addEventListener: () => {}, setInterval: () => 0 };
+  const one = await tab(srv, { page });
+  await one.s.sync(); await one.s.sync();
+  assert.deepEqual(srv.idle, [true, true]);
+  await tick(5); on.pointerdown(); await one.s.sync(); await tick(5); await one.s.sync();
+  assert.deepEqual(srv.idle, [true, true, false, true]);
 });
 
 test('пока открыта форма, чужие правки не подменяют данные и не затираются', async () => {
