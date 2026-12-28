@@ -37,3 +37,9 @@
 .ci-msgr { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 #ci-err:empty { display: none; }
 @media (min-width: 480px) { .ci-scale-11 { grid-template-columns: repeat(11, minmax(0, 1fr)); } .ci-scale-11 button { font-size: 16px; } .ci-card { padding: 28px 26px; } }
+
+/* Дизайн из Figma v4: ответы — круги с цифрами, выбранный — чёрный */
+.ci-scale button { border-radius: 50%; aspect-ratio: 1; min-height: 0; height: auto; border: 0; background: var(--panel); box-shadow: 0 6px 16px rgba(18, 20, 26, 0.09), 0 0 0 1px var(--line); font-family: var(--font-num); font-weight: 400; font-size: 16px; letter-spacing: -0.03em; }
+.ci-scale button[aria-checked="true"] { background: var(--inv); color: var(--on-inv); box-shadow: none; }
+[data-scale][data-max="5"] .ci-scale { gap: 14px; } [data-scale][data-max="5"] .ci-scale button { font-size: 19px; }
+[data-day][aria-checked="true"] { background: var(--inv) !important; color: var(--on-inv) !important; box-shadow: none !important; }

@@ -528,7 +528,7 @@
     if (t === 'system') t = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
     document.documentElement.setAttribute('data-theme', t);
     var meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute('content', t === 'light' ? '#fbf8f3' : '#12100d');
+    if (meta) meta.setAttribute('content', t === 'light' ? '#f4f3f1' : '#0e0f12');
     var ti = document.getElementById('theme-icon');
     if (ti) ti.setAttribute('href', t === 'light' ? '#i-moon' : '#i-sun');
     if (state.compact) document.documentElement.setAttribute('data-density', 'compact'); else document.documentElement.removeAttribute('data-density');
@@ -1046,21 +1046,25 @@
     var total = Math.max(1, t.total);
     var bar = segs.filter(function (x) { return x[1] > 0; }).map(function (x) { return '<span class="sb-' + x[0] + '" style="flex-grow:' + x[1] + '"></span>'; }).join('');
     var aria = segs.map(function (x) { return x[1] + ' ' + x[2]; }).join(', ');
+    var SHORT = { ok: 'готовы', warn: 'восстановление', bad: 'внимание', mute: 'нет данных' };
+    var TILE = { ok: 'mg mg-readiness', warn: 'mg mg-temp', bad: 'mg mg-ink', mute: '' };
+    var word = t.readiness == null ? 'Нет данных' : t.readiness >= 75 ? 'Можно тренироваться' : t.readiness >= 60 ? 'Умеренная нагрузка' : 'Нужна осторожность';
     var risks = t.list.map(function (x) { return x.s.risk; }).filter(function (v) { return v != null && v === v; });
     var avgRisk = risks.length ? D.mean(risks) : null;
     var onBand = Math.max(0, t.total - t.nodata.length), avgHr = Math.round(D.mean(t.list.map(function (x) { return x.s.rhr; }).filter(function (v) { return v != null; })) || 56);
     return '<section class="today" aria-labelledby="today-title">' +
-      '<div class="today-main">' +
+      '<div class="today-main mg mg-readiness">' +
         '<h2 id="today-title">Готовность команды</h2>' +
-        '<div class="today-ring">' + ring({ value: t.readiness, label: 'из 100', size: 190, stroke: 14, color: 'url(#g-ring)' }) +
-          '<div><p class="today-sub">' + deltaTxt(dR, 'за неделю') + '</p><p class="today-note">' + insight + '</p></div></div>' +
+        '<p class="today-big"><b data-count="' + (t.readiness == null ? '' : t.readiness) + '">' + (t.readiness == null ? '—' : t.readiness) + '</b>' + (t.readiness == null ? '' : '<span>/100</span>') + '</p>' +
+        '<span class="today-pill">' + word + (t.readiness == null ? '' : ' · ' + signed(dR) + ' за неделю') + '</span>' +
+        '<p class="today-note">' + insight + '</p>' +
         (isPilot() ? '' : liveStrip({ title: 'Браслеты на связи', sub: onBand + ' из ' + t.total + ' · демо-симуляция', hr: avgHr })) +
       '</div>' +
       '<div class="today-split">' +
         '<div class="split-head"><h3>Состав на ' + fmtFull.format(asOfDate()) + '</h3><span>' + t.total + ' ' + plural(t.total, 'спортсмен', 'спортсмена', 'спортсменов') + '</span></div>' +
         '<div class="split-bar" role="img" aria-label="' + esc(aria) + '">' + bar + '</div>' +
-        '<ul class="split-legend">' + segs.map(function (x) {
-          return '<li><i class="sb-' + x[0] + '" aria-hidden="true"></i><b>' + x[1] + '</b><span>' + x[2] + '</span><em>' + Math.round(x[1] / total * 100) + '%</em></li>';
+        '<ul class="split-tiles">' + segs.map(function (x) {
+          return '<li class="' + TILE[x[0]] + '"><b>' + x[1] + '</b><span>' + SHORT[x[0]] + '<br>' + Math.round(x[1] / total * 100) + '%</span></li>';
         }).join('') + '</ul>' +
       '</div>' +
       '<dl class="today-stats">' +
@@ -1072,19 +1076,13 @@
   }
 
   /* ======================= Живые элементы: кольца, лента браслета, набегающие числа ======================= */
-  var ringSeq = 0;
-  /* Кольцо показателя (как у WHOOP): дуга 270°, цвет по значению, число набегает при появлении */
-  function ring(o) {
-    var id = 'rg' + (++ringSeq), v = o.value, size = o.size || 150, sw = o.stroke || 11, r = (size - sw) / 2 - 2, c = 2 * Math.PI * r, arc = c * 0.75;
-    var pct = v == null ? 0 : Math.max(0, Math.min(1, v / (o.max || 100)));
-    var col = o.color || (v == null ? 'var(--st-none)' : pct >= 0.67 ? 'var(--st-ok)' : pct >= 0.34 ? 'var(--st-warn)' : 'var(--st-bad)');
-    return '<div class="ring" data-ring style="--size:' + size + 'px"><svg viewBox="0 0 ' + size + ' ' + size + '" aria-hidden="true">' +
-      '<circle class="ring-track" cx="' + size / 2 + '" cy="' + size / 2 + '" r="' + r + '" stroke-width="' + sw + '" stroke-dasharray="' + arc + ' ' + c + '" transform="rotate(135 ' + size / 2 + ' ' + size / 2 + ')"/>' +
-      '<circle class="ring-fill" cx="' + size / 2 + '" cy="' + size / 2 + '" r="' + r + '" stroke-width="' + sw + '" style="stroke:' + col + '" stroke-dasharray="' + (arc * pct) + ' ' + c + '" data-target="' + (arc * pct) + ' ' + c + '" transform="rotate(135 ' + size / 2 + ' ' + size / 2 + ')"/>' +
-      '</svg><div class="ring-in"><b data-count="' + (v == null ? '' : v) + '" data-dec="' + (o.dec || 0) + '">' + (v == null ? '—' : num(v, o.dec || 0)) + '</b>' + (o.unit ? '<small>' + o.unit + '</small>' : '') + '<span>' + esc(o.label) + '</span></div>' +
-      (o.foot ? '<p class="ring-foot">' + o.foot + '</p>' : '') + '</div>';
+  /* Карточка показателя из макета: градиент показателя, иконка, крупная цифра, подпись */
+  function metricCard(o) {
+    var v = o.value;
+    return '<article class="metric-card' + (v == null ? '' : ' mg mg-' + o.metric) + '">' + icon(o.ic) +
+      '<b><span data-count="' + (v == null ? '' : v) + '">' + (v == null ? '—' : num(v)) + '</span>' + (v == null ? '' : '<small>/100</small>') + '</b><span>' + esc(o.label) + '</span>' + (o.foot ? '<em>' + o.foot + '</em>' : '') + '</article>';
   }
-  /* Числа «набегают» и дуги колец заполняются один раз после отрисовки раздела */
+  /* Числа «набегают» один раз после отрисовки раздела */
   function animateNumbers(root) {
     if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     var t0 = performance.now(), D0 = 900;
@@ -1092,7 +1090,6 @@
       var v = parseFloat(el.getAttribute('data-count')); if (!(v === v)) return null;
       return { el: el, v: v, dec: +el.getAttribute('data-dec') || 0, suffix: '' };
     }).filter(Boolean);
-    root.querySelectorAll('.ring-fill').forEach(function (c) { var t = c.getAttribute('data-target'); c.setAttribute('stroke-dasharray', '0 99999'); requestAnimationFrame(function () { c.style.transition = 'stroke-dasharray 1.1s cubic-bezier(.2,.7,.2,1)'; c.setAttribute('stroke-dasharray', t); }); });
     if (!items.length) return;
     function frame(now) {
       var k = Math.min(1, (now - t0) / D0), e = 1 - Math.pow(1 - k, 3);
@@ -1119,7 +1116,7 @@
     var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     function size() { W = strip.clientWidth; cv.width = W * dpr; cv.height = H * dpr; cv.style.width = W + 'px'; ctx.setTransform(dpr, 0, 0, dpr, 0, 0); }
     size();
-    var col = getComputedStyle(document.documentElement).getPropertyValue('--s1').trim() || '#d9661f';
+    var col = getComputedStyle(cv).color || '#1f35c8';
     function ecg(t) { // форма QRS на периоде 1
       var x = t % 1;
       if (x < 0.08) return Math.sin(x / 0.08 * Math.PI) * 0.12;        // P
@@ -1175,15 +1172,10 @@
     var roles = Object.keys(ROLES).map(function (k) { return '<label class="wc-role"><input type="radio" name="wc-role" value="' + k + '"' + (k === 'doctor' ? ' checked' : '') + '><span>' + ROLES[k].title + '</span></label>'; }).join('');
     root.innerHTML =
       '<div class="wc-left" aria-hidden="true">' +
-        '<div class="wc-brand"><svg viewBox="0 0 34 34"><rect width="34" height="34" rx="10" fill="url(#g-brand)"/><path d="M6 18h5l2.5-6 4 11 3-8 1.5 3H28" fill="none" stroke="#2a1606" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>AI Sports</div>' +
-        '<div class="wc-stage">' +
-          '<svg class="wc-orbit" viewBox="0 0 520 520"><circle cx="260" cy="260" r="236" class="o1"/><circle cx="260" cy="260" r="176" class="o2"/></svg>' +
-          '<div class="wc-band"><img src="band-v5-s.webp" width="520" height="520" alt=""><span class="wc-dot"></span></div>' +
-          '<div class="wc-ring">' +
-            [['-62deg','61','уд/мин','heart','hr'],['18deg','64','HRV, мс','activity',''],['104deg','98','SpO₂, %','sleep',''],['196deg','36,4','°C кожи','flask',''],['278deg','7:42','сон','sleep','']].map(function (c) {
-              return '<div class="wc-chip" style="--a:' + c[0] + '"><i class="' + c[4] + '">' + icon(c[3], 'icon-sm') + '</i><b>' + c[1] + '</b><span>' + c[2] + '</span></div>';
-            }).join('') +
-          '</div>' +
+        '<img class="wc-photo" src="photo-doctor.webp" width="900" height="1380" alt="">' +
+        '<div class="wc-brand"><svg viewBox="0 0 34 34"><rect width="34" height="34" rx="10" fill="url(#g-brand)"/><path d="M6 18h5l2.5-6 4 11 3-8 1.5 3H28" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>AI Sports</div>' +
+        '<div class="wc-cards">' +
+          [['pulse', '61', 'Пульс, уд/мин'], ['hrv', '64', 'HRV, мс'], ['sleep', '7:42', 'Сон']].map(function (c) { return '<div class="mg mg-' + c[0] + '"><b>' + c[1] + '</b><span>' + c[2] + '</span></div>'; }).join('') +
         '</div>' +
         '<p class="wc-tag">Браслет измеряет ночью. Утром решение принимаете вы.</p>' +
       '</div>' +
@@ -1372,11 +1364,11 @@
       '<section class="panel" style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:16px 20px">' +
         '<div class="person"><span class="kpi-ic v">' + icon('twin', 'icon-sm') + '</span><span><b>Персональный профиль спортсмена</b><span>Данные устройства, анализы, нагрузка и самочувствие — в одной модели</span></span></div>' +
         athleteSelect('twin-select', a.id, 'Выбрать спортсмена') + '</section>' +
-      '<section class="panel rings-panel"><div class="rings">' +
-        ring({ value: s.recovery, label: 'Восстановление', foot: s.hrv != null ? 'HRV ' + num(s.hrv) + ' мс' + (s.hrvPct != null ? ' · ' + (s.hrvPct > 0 ? '+' : '') + s.hrvPct + '% к норме' : '') : 'Нет данных браслета' }) +
-        ring({ value: s.readiness, label: 'Готовность', foot: s.fc ? 'Завтра ' + num(s.fc.value, 1) + ' / 10 по модели' : 'Нужен утренний чек-ин' }) +
-        ring({ value: s.sleep == null ? null : Math.round(D.clamp(s.sleep / 8.5, 0, 1) * 100), label: 'Сон', foot: s.sleep == null ? 'Нет данных' : D.fmtHours(s.sleep) + ' · цель 8 ч 30' }) +
-        (can('risk') ? ring({ value: s.risk == null ? null : Math.round(100 - D.clamp(s.risk / 20, 0, 1) * 100), label: 'Запас по травме', foot: s.risk == null ? 'Мало истории нагрузки' : 'Риск ' + num(s.risk, 1) + '% на 7 дней' }) : '') +
+      '<section class="metrics" aria-label="Показатели сегодня"><div class="metrics-row">' +
+        metricCard({ metric: 'readiness', ic: 'activity', value: s.readiness, label: 'Готовность', foot: s.fc ? 'Завтра ' + num(s.fc.value, 1) + ' / 10 по модели' : 'Нужен утренний чек-ин' }) +
+        metricCard({ metric: 'hrv', ic: 'heart', value: s.recovery, label: 'Восстановление', foot: s.hrv != null ? 'HRV ' + num(s.hrv) + ' мс' + (s.hrvPct != null ? ' · ' + (s.hrvPct > 0 ? '+' : '') + s.hrvPct + '% к норме' : '') : 'Нет данных браслета' }) +
+        metricCard({ metric: 'sleep', ic: 'sleep', value: s.sleep == null ? null : Math.round(D.clamp(s.sleep / 8.5, 0, 1) * 100), label: 'Сон', foot: s.sleep == null ? 'Нет данных' : D.fmtHours(s.sleep) + ' · цель 8 ч 30' }) +
+        (can('risk') ? metricCard({ metric: 'pulse', ic: 'shield', value: s.risk == null ? null : Math.round(100 - D.clamp(s.risk / 20, 0, 1) * 100), label: 'Запас по травме', foot: s.risk == null ? 'Мало истории нагрузки' : 'Риск ' + num(s.risk, 1) + '% на 7 дней' }) : '') +
       '</div>' + (isPilot() || s.status === 'nodata' ? '' : liveStrip({ title: 'Браслет ' + a.short, sub: 'демо-симуляция · пульс покоя ' + (s.rhr != null ? num(s.rhr) : '—'), hr: s.rhr || 56 })) + '</section>' +
       '<div class="grid g-main-r">' +
         '<section class="panel twin-profile" aria-label="Профиль">' + avatar(a, 'xl') + '<h2>' + esc(a.short) + '</h2><p>' + esc(a.posName) + ' · № ' + esc(a.num) + (a.age ? ' · ' + a.age + ' лет' : '') + '</p>' + statusBadge(s.status) + radar(axes) +
@@ -1955,8 +1947,9 @@
       var c = cv.getContext('2d'); c.scale(S, S);
       c.fillStyle = '#ffffff'; c.fillRect(0, 0, W, H);
       // шапка
-      c.fillStyle = '#f2873d'; c.fillRect(M, M - 2, 22, 22);
-      c.strokeStyle = '#2a1606'; c.lineWidth = 1.6; c.lineJoin = 'round'; c.lineCap = 'round';
+      var lg = c.createLinearGradient(M, M - 2, M + 22, M + 20); lg.addColorStop(0.14, '#1f35c8'); lg.addColorStop(0.86, '#49e0be');
+      c.fillStyle = lg; c.fillRect(M, M - 2, 22, 22);
+      c.strokeStyle = '#ffffff'; c.lineWidth = 1.6; c.lineJoin = 'round'; c.lineCap = 'round';
       c.beginPath(); c.moveTo(M + 4, M + 10); c.lineTo(M + 8, M + 10); c.lineTo(M + 10, M + 5); c.lineTo(M + 13, M + 15); c.lineTo(M + 15.5, M + 8); c.lineTo(M + 18, M + 10); c.stroke();
       c.fillStyle = '#1d1b17'; c.font = f(10.5, 700); c.textBaseline = 'middle'; c.fillText('AI Sports', M + 30, M + 4);
       c.fillStyle = '#736b60'; c.font = f(8); c.fillText('Precision Medicine', M + 30, M + 15);
