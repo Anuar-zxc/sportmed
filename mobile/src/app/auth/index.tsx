@@ -1,6 +1,6 @@
 /* Вход: телефон или почта с паролем, Google, Apple. Пока сервера нет — можно продолжить без аккаунта. */
 import { useEffect, useState } from 'react';
-import { Pressable, View } from 'react-native';
+import { Keyboard, Pressable, View } from 'react-native';
 import { router } from 'expo-router';
 import { Button, SampleNote, Screen, Segmented, Title, TopBar, Txt } from '@/ui/kit';
 import { Field, FormError } from '@/ui/form';
@@ -23,6 +23,7 @@ export default function SignIn() {
     f().then(setErr).catch(() => setErr('Не получилось. Попробуйте ещё раз')).finally(() => setBusy(''));
   };
   const submit = () => {
+    Keyboard.dismiss();
     if (!l.login) { setErr(l.wrong); return; }
     if (!password) { setErr('Введите пароль'); return; }
     const login = l.login;

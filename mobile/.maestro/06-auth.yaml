@@ -20,7 +20,8 @@ tags: [auth]
 - inputText: "sim@example.com"
 - tapOn: { text: "Придумайте пароль", index: 1 }
 - inputText: "bike-in-May"
-- hideKeyboard
+- pressKey: Enter
+- waitForAnimationToEnd
 - tapOn: "Согласие на обработку персональных данных"
 - takeScreenshot: auth-2-up
 - tapOn: "Получить код"
