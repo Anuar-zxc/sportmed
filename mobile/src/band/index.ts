@@ -33,6 +33,10 @@ export const Band: ASPBandApi = setup();
 /** Поиск браслетов рядом — только на телефоне; в вебе Chrome сам показывает окно выбора. */
 export const nativeBluetooth = native as NativeWebBluetooth | null;
 
+/** Приложение без нативного Bluetooth (веб-просмотр, Expo Go): показываем данные-примеры.
+ * В настоящей сборке примеров вместо замеров быть не должно. */
+export const PREVIEW = !native;
+
 /** Состояние браслета для экранов. band.js меняет объект на месте, поэтому храним снимок. */
 export function useBand(): BandState {
   const [snap, setSnap] = useState<BandState>(() => ({ ...Band.state() }));

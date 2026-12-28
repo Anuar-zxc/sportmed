@@ -8,15 +8,16 @@ type P = { values: number[]; days: string[]; norm?: [number, number]; kind?: 'li
 
 export function GradientChart({ values, days, norm, kind = 'line', height = 120 }: P) {
   const [w, setW] = useState(342);
+  if (!values.length) return null;
   const lo = Math.min(...values, ...(norm ?? [])), hi = Math.max(...values, ...(norm ?? []));
   const pad = (hi - lo) * 0.6 || 1;
   const min = kind === 'bars' ? 0 : lo - pad, max = hi + pad * (kind === 'bars' ? 0.2 : 1);
   const y = (v: number) => height - ((v - min) / (max - min)) * height;
   const n = values.length;
-  const x = (i: number) => (kind === 'bars' ? (w / n) * (i + 0.5) : 12 + (i * (w - 24)) / (n - 1));
+  const x = (i: number) => (kind === 'bars' ? (w / n) * (i + 0.5) : n === 1 ? w / 2 : 12 + (i * (w - 24)) / (n - 1));
   return (
     <View onLayout={(e) => setW(e.nativeEvent.layout.width)} style={{ gap: 20 }}>
-      <Svg width={w} height={height} accessibilityLabel="График за 7 дней">
+      <Svg width={w} height={height} accessibilityLabel="График по дням">
         {norm ? <Rect x={0} y={y(norm[1])} width={w} height={y(norm[0]) - y(norm[1])} rx={10} fill="#FFFFFF" fillOpacity={0.18} /> : null}
         {kind === 'line' ? (
           <>
@@ -30,8 +31,8 @@ export function GradientChart({ values, days, norm, kind = 'line', height = 120 
           })
         )}
       </Svg>
-      <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-        {days.map((d) => <Txt key={d} v="caption" white>{d}</Txt>)}
+      <View style={{ flexDirection: 'row', justifyContent: days.length === 1 ? 'center' : 'space-between' }}>
+        {days.map((d, i) => <Txt key={i} v="caption" white>{d}</Txt>)}
       </View>
     </View>
   );

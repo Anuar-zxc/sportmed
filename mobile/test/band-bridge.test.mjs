@@ -78,3 +78,17 @@ test('band.js из веб-кабинета подключается через �
   assert.equal(Band.state().status, 'idle');
   assert.match(Band.state().error, /Связь с браслетом потеряна/);
 });
+
+test('обрыв связи во время замера не подвешивает экран', async () => {
+  const B = globalThis.ASPBand, m = fakeManager(), bt = createWebBluetooth(m);
+  Object.defineProperty(globalThis, 'navigator', { value: { bluetooth: bt }, configurable: true });
+  bt.choose({ id: '89:0A:2C:EA:FD:0C', name: 'E500', rssi: -55 });
+  await B.connect();
+  assert.equal(B.state().status, 'connected');
+  const measure = B.measure('hr', 30);
+  await new Promise((r) => setTimeout(r, 50));
+  m.dropLink('89:0A:2C:EA:FD:0C');
+  assert.equal(await measure, null);
+  assert.equal(B.state().status, 'idle');
+  assert.equal(B.state().measuring, null);
+});

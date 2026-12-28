@@ -1,6 +1,6 @@
 /* Базовые элементы интерфейса по «Компонентам v4» из Figma. Все цвета — из темы (usePalette). */
 import { type ReactNode } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
+import { KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Text, View, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
 import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SvgXml } from 'react-native-svg';
@@ -192,13 +192,34 @@ export function Screen({ children, scroll = true, padTop = 64, padBottom = 40, s
   const top = Math.max(insets.top + 8, padTop);
   const content = [{ paddingTop: top, paddingBottom: footer ? 32 : padBottom + insets.bottom, paddingHorizontal: SCREEN_PAD, gap }, style];
   return (
-    <View style={{ flex: 1, backgroundColor: P.bg }}>
+    <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: P.bg }}>
       {scroll ? (
-        <ScrollView style={{ flex: 1 }} contentContainerStyle={[{ flexGrow: 1 }, content]} showsVerticalScrollIndicator={false}>{children}</ScrollView>
+        <ScrollView style={{ flex: 1 }} contentContainerStyle={[{ flexGrow: 1 }, content]} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">{children}</ScrollView>
       ) : (
         <View style={[{ flex: 1 }, content]}>{children}</View>
       )}
       {footer ? <View style={{ paddingHorizontal: SCREEN_PAD, paddingTop: 24, paddingBottom: Math.max(insets.bottom, 40), gap: 24 }}>{footer}</View> : null}
+    </KeyboardAvoidingView>
+  );
+}
+
+/** За 30 дней данных ещё нет — говорим прямо, а не показываем неделю под другой подписью. */
+export function NoMonth() {
+  return (
+    <Glass radius={24} style={{ padding: 20, gap: 6 }}>
+      <Txt v="body">За 30 дней данных пока нет</Txt>
+      <Txt v="caption">Браслет хранит только 3 дня. Приложение копит историю с каждой синхронизацией.</Txt>
+    </Glass>
+  );
+}
+
+/** Подпись к данным-примерам: их нельзя спутать со своими. */
+export function SampleNote({ text = 'Это пример, не ваши данные' }: { text?: string }) {
+  const P = usePalette();
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 10, paddingHorizontal: 14, borderRadius: 18, backgroundColor: P.chip }}>
+      <Icon name="info" size={16} />
+      <Txt v="caption" tone="ink" style={{ flex: 1 }}>{text}</Txt>
     </View>
   );
 }

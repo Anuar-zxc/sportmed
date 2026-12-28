@@ -1,49 +1,34 @@
-/* D5 «Уведомления»: сигналы по команде. Отметки ЭКГ — только врачу. */
-import { useState } from 'react';
+/* D5 «Сигналы»: по команде, срочные сверху. Каждая роль видит только своё (flagsFor). */
 import { Pressable, View } from 'react-native';
 import { router } from 'expo-router';
-import { Glass, IconTile, Screen, Txt, glass } from '@/ui/kit';
+import { Glass, Icon, IconTile, SampleNote, Screen, Txt } from '@/ui/kit';
 import { usePalette } from '@/ui/theme';
-import { NOTICES, type Notice } from '@/data/team';
+import { flagsFor, useTeam } from '@/data/team';
 import { useSession } from '@/data/session';
-
-const FILTERS: { key: 'all' | Notice['kind']; title: string }[] = [
-  { key: 'all', title: 'Все' }, { key: 'flag', title: 'Флаги' }, { key: 'nodata', title: 'Нет данных' }, { key: 'doctor', title: 'Врачу' },
-];
 
 export default function Alerts() {
   const P = usePalette();
-  const s = useSession();
-  const [f, setF] = useState<(typeof FILTERS)[number]['key']>('all');
-  const list = NOTICES.filter((n) => (f === 'all' || n.kind === f) && (n.kind !== 'doctor' || s.role === 'doctor' || s.role === 'coach'));
-  const groups: [Notice['group'], string][] = [['today', 'Сегодня'], ['earlier', 'Раньше']];
+  const { role } = useSession();
+  const all = useTeam().flatMap((a) => flagsFor(a, role).map((f) => ({ a, f })));
+  const groups: [3 | 2 | 1, string][] = [[3, 'Срочно'], [2, 'Внимание'], [1, 'К сведению']];
   return (
-    <Screen padBottom={120} gap={16}>
-      <Txt v="title">Уведомления</Txt>
-      <View style={{ flexDirection: 'row', gap: 8 }} accessibilityRole="tablist">
-        {FILTERS.map((it) => {
-          const on = it.key === f;
-          return (
-            <Pressable key={it.key} accessibilityRole="tab" accessibilityState={{ selected: on }} onPress={() => setF(it.key)}
-              style={[{ height: 36, paddingHorizontal: 14, borderRadius: 18, justifyContent: 'center' }, on ? { backgroundColor: P.inv } : glass(P)]}>
-              <Txt v="caption" style={{ color: on ? P.onInv : P.ink }}>{it.title}</Txt>
-            </Pressable>
-          );
-        })}
-      </View>
-      {groups.map(([g, title]) => {
-        const items = list.filter((n) => n.group === g);
+    <Screen padBottom={120} gap={18}>
+      <Txt v="title">Сигналы</Txt>
+      <SampleNote text="Команда-пример. Свою увидите, когда подключим сервер" />
+      {!all.length ? <Txt v="text">Сигналов нет — всё спокойно</Txt> : null}
+      {groups.map(([level, title]) => {
+        const items = all.filter((x) => x.f.level === level);
         if (!items.length) return null;
         return (
-          <View key={g} style={{ gap: 10 }}>
-            <Txt v="caption">{title}</Txt>
+          <View key={level} style={{ gap: 10 }}>
+            <Txt v="body">{title} · {items.length}</Txt>
             <Glass style={{ padding: 8 }}>
-              {items.map((n, i) => (
-                <Pressable key={n.who + n.text} accessibilityRole="button" onPress={() => router.push(`/athlete/${n.who.match(/\d+/)?.[0] ?? '1'}${n.kind === 'doctor' ? '?tab=doctor' : ''}`)}
-                  style={[{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 10, minHeight: 60 }, i < items.length - 1 && { borderBottomWidth: 1, borderBottomColor: P.divider }]}>
-                  <IconTile icon={n.icon} metric={n.metric} size={36} radius={12} />
-                  <View style={{ flex: 1 }}><Txt v="body">{n.who}</Txt><Txt v="caption">{n.text}</Txt></View>
-                  <Txt v="caption">{n.time}</Txt>
+              {items.map(({ a, f }, i) => (
+                <Pressable key={a.id + f.text} accessibilityRole="button" accessibilityLabel={`${a.name}. ${f.text}`} onPress={() => router.push(`/athlete/${a.id}`)}
+                  style={[{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 10, minHeight: 64 }, i < items.length - 1 && { borderBottomWidth: 1, borderBottomColor: P.divider }]}>
+                  <IconTile icon={f.icon} metric={f.metric} size={40} radius={13} />
+                  <View style={{ flex: 1, gap: 2 }}><Txt v="body">{a.name}</Txt><Txt v="caption" tone="ink">{f.text}</Txt></View>
+                  <Icon name="chev" size={16} />
                 </Pressable>
               ))}
             </Glass>

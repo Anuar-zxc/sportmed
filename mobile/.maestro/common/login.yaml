@@ -1,0 +1,43 @@
+# Чистый старт и вход спортсменом: роль, код (набираем при открытой клавиатуре), имя, согласия, без браслета.
+appId: kz.sportmed.app
+---
+- launchApp: { clearState: true, permissions: { all: allow } }
+- extendedWaitUntil: { visible: "Сразу ко входу", timeout: 60000 }
+- tapOn: "Сразу ко входу"
+- extendedWaitUntil: { visible: "Кто вы.*", timeout: 8000 }
+- waitForAnimationToEnd
+- takeScreenshot: login-role
+- tapOn: "Спортсмен"
+- extendedWaitUntil: { visible: "Продолжить", timeout: 8000 }
+- waitForAnimationToEnd
+- tapOn: { point: "25%,40%" } # ячейки кода
+- waitForAnimationToEnd
+- inputText: "K74Q2M"
+- waitForAnimationToEnd
+- tapOn: "Продолжить"
+- extendedWaitUntil: { visible: "Команда K74Q2M", timeout: 8000 }
+- waitForAnimationToEnd
+- assertVisible: { text: "Это я", enabled: false }
+- tapOn: { text: "Имя и фамилия", index: 1 }
+- inputText: "Aidar Serikov"
+- waitForAnimationToEnd
+- takeScreenshot: login-name
+- tapOn: "Это я"
+- extendedWaitUntil: { visible: "Принимаю", timeout: 8000 }
+- waitForAnimationToEnd
+- assertVisible: { text: "Принимаю", enabled: false }
+- tapOn: { point: "82%,39%" }
+- tapOn: { point: "82%,48%" }
+- assertVisible: { text: "Принимаю", enabled: false } # нужен ещё возраст или родитель
+- tapOn: { point: "82%,57%" }
+- tapOn: "Принимаю"
+- extendedWaitUntil: { visible: "Понятно", timeout: 8000 }
+- waitForAnimationToEnd
+- tapOn: "Понятно"
+- extendedWaitUntil: { visible: "Подключить позже", timeout: 8000 }
+- waitForAnimationToEnd
+- tapOn: "Подключить позже"
+- extendedWaitUntil: { visible: "На главную", timeout: 8000 }
+- waitForAnimationToEnd
+- tapOn: "На главную"
+- extendedWaitUntil: { visible: "0 из 2", timeout: 8000 }

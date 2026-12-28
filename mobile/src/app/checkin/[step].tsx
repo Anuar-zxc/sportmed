@@ -1,64 +1,49 @@
-/* B3–B3.6: чек-ин, шесть шагов. Последний — вчерашняя тренировка. */
+/* B3–B3.6: утренний чек-ин. Один вопрос — одно нажатие: ответ сам ведёт дальше.
+ * Последний шаг — боль и болезнь; если жалоб нет, это тоже одно нажатие. */
 import { useState } from 'react';
-import { TextInput, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
-import { Button, Glass, GradientCard, Icon, Scale, Screen, Spacer, StepHeader, Txt } from '@/ui/kit';
-import { usePalette } from '@/ui/theme';
-import { ON_GRADIENT, T } from '@/ui/tokens';
-import { QUESTIONS, TOTAL_STEPS, answers, training } from '@/data/checkin';
-import { demo } from '@/data/demo';
+import { Button, Screen, Spacer, StepHeader, Txt } from '@/ui/kit';
+import { Choices, Stepper } from '@/ui/form';
+import { HealthForm, useHealthForm } from '@/screens/HealthForm';
+import { QUESTIONS, TOTAL_STEPS, getMorning, updateMorning } from '@/data/checkin';
+import { hours } from '@/data/dates';
 
-function Field({ label, value, onChange, suffix }: { label: string; value: string; onChange: (v: string) => void; suffix?: string }) {
-  const P = usePalette();
+function Question({ n }: { n: number }) {
+  const q = QUESTIONS[n - 1];
+  const [val, setVal] = useState<number | undefined>(getMorning().answers[q.key]);
+  const [sleep, setSleep] = useState(getMorning().sleepHours ?? 8);
+  const go = (v: number) => {
+    setVal(v);
+    updateMorning({ answers: { ...getMorning().answers, [q.key]: v }, ...(q.key === 'sleep' ? { sleepHours: sleep } : {}) });
+    router.push(`/checkin/${n + 1}`);
+  };
+  const shift = (d: number) => { const h = Math.min(14, Math.max(0, sleep + d)); setSleep(h); if (val) updateMorning({ sleepHours: h }); };
   return (
-    <View style={{ gap: 8 }}>
-      <Txt v="caption">{label}</Txt>
-      <Glass radius={20} style={{ height: 58, paddingHorizontal: 18, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-        <TextInput value={value} onChangeText={(t) => onChange(t.replace(/[^0-9]/g, '').slice(0, 3))} keyboardType="number-pad" accessibilityLabel={label}
-          style={[T.num22, { color: P.ink, width: Math.max(1, value.length) * 17 + 6, padding: 0 }]} />
-        {suffix ? <Txt v="body">{suffix}</Txt> : null}
-      </Glass>
-    </View>
+    <Screen gap={18} footer={val ? <Button title="Далее" onPress={() => go(val)} /> : undefined}>
+      <StepHeader step={n} total={TOTAL_STEPS} />
+      <Spacer h={12} />
+      <Txt v="title">{q.title}</Txt>
+      {q.key === 'sleep' ? <Stepper label="часов сна" text={hours(sleep)} onMinus={() => shift(-0.5)} onPlus={() => shift(0.5)} /> : null}
+      <Choices items={q.options.map(([key, title]) => ({ key, title }))} value={val} onChange={go} />
+    </Screen>
+  );
+}
+
+function Health() {
+  const form = useHealthForm(getMorning().health);
+  const finish = (health = form.value()) => { updateMorning({ health, checkinAt: Date.now() }); router.replace('/checkin/done'); };
+  return (
+    <Screen gap={18} footer={form.kind ? <Button title={form.action} disabled={!form.ready} onPress={() => finish()} /> : undefined}>
+      <StepHeader step={TOTAL_STEPS} total={TOTAL_STEPS} />
+      <Spacer h={12} />
+      <Txt v="title">Что-то болит?</Txt>
+      <HealthForm form={form} onFine={() => finish(null)} />
+    </Screen>
   );
 }
 
 export default function CheckinStep() {
   const { step } = useLocalSearchParams<{ step: string }>();
   const n = Math.max(1, Math.min(TOTAL_STEPS, parseInt(step || '1', 10) || 1));
-  const q = QUESTIONS[n - 1];
-  const [val, setVal] = useState<number | undefined>(q ? answers[q.key] : undefined);
-  const [min, setMin] = useState(training.minutes);
-  const [load, setLoad] = useState(training.load);
-  const next = () => {
-    if (q && val) answers[q.key] = val;
-    if (n < TOTAL_STEPS) router.push(`/checkin/${n + 1}`);
-    else { training.minutes = min; training.load = load; router.replace('/checkin/done'); }
-  };
-  return (
-    <Screen footer={<Button title={n < TOTAL_STEPS ? 'Далее' : 'Отправить'} disabled={q ? !val : !min || !load} onPress={next} />}>
-      <StepHeader step={n} total={TOTAL_STEPS} />
-      <Spacer h={40} />
-      {q ? (
-        <>
-          <Txt v="title">{q.title}</Txt>
-          {q.key === 'sleep' ? (
-            <GradientCard metric="sleep" radius={20} style={{ alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 12, paddingLeft: 14, paddingRight: 16 }}>
-              <Icon name="moon" size={16} color={ON_GRADIENT.text} />
-              <Txt v="caption" white>По браслету: {demo.sleepLong} · поправить</Txt>
-            </GradientCard>
-          ) : null}
-          <Spacer />
-          <Scale value={val} onChange={setVal} left={q.left} right={q.right} />
-          <Spacer />
-        </>
-      ) : (
-        <>
-          <Txt v="title">{'Вчерашняя\nтренировка'}</Txt>
-          <Spacer h={96} />
-          <Field label="Длительность" value={min} onChange={setMin} suffix="мин" />
-          <Field label="Тяжесть, 1–10" value={load} onChange={(v) => setLoad(String(Math.min(10, Number(v) || 0) || ''))} />
-        </>
-      )}
-    </Screen>
-  );
+  return n < TOTAL_STEPS ? <Question key={n} n={n} /> : <Health />;
 }

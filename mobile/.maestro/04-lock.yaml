@@ -1,0 +1,17 @@
+# Защита входа. Нужен симулятор с Face ID; лицо «показывает» скрипт .maestro/face.sh, запущенный рядом.
+appId: kz.sportmed.app
+name: lock
+---
+- runFlow: common/login.yaml
+- openLink: sportmed://profile
+- extendedWaitUntil: { visible: "Язык.*", timeout: 8000 }
+- waitForAnimationToEnd
+- scrollUntilVisible: { element: "Вход по Face ID", direction: DOWN, centerElement: true }
+- tapOn: { text: "Вход по Face ID", index: 1 }
+- tapOn: { text: "(Allow|OK|Разрешить|ОК)", optional: true }
+- waitForAnimationToEnd
+- takeScreenshot: l1-on
+- stopApp
+- launchApp
+- extendedWaitUntil: { visible: "0 из 2", timeout: 60000 } # открылось само, как только узнало лицо
+- takeScreenshot: l2-open

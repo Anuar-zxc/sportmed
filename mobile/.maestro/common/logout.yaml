@@ -1,0 +1,9 @@
+appId: kz.sportmed.app
+---
+- openLink: sportmed://${TAB}
+- extendedWaitUntil: { visible: "Язык.*", timeout: 8000 }
+- waitForAnimationToEnd
+- scrollUntilVisible: { element: "Выйти из аккаунта", direction: DOWN, centerElement: true }
+- tapOn: "Выйти из аккаунта"
+- extendedWaitUntil: { visible: "Выйти", timeout: 8000 }
+- tapOn: "Выйти"

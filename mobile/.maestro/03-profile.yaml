@@ -1,0 +1,68 @@
+# Профиль: согласия и доступ возвращают назад, тема, скачать и удалить данные.
+appId: kz.sportmed.app
+name: profile
+---
+- runFlow: common/login.yaml
+- extendedWaitUntil: { visible: "0 из 2", timeout: 8000 }
+- openLink: sportmed://profile
+- extendedWaitUntil: { visible: "Согласия.*", timeout: 8000 }
+- waitForAnimationToEnd
+- takeScreenshot: e0-profile
+- tapOn: "Напоминать о чек-ине.*"
+- tapOn: "07:00"
+- runFlow:
+    when: { visible: "Разрешить" }
+    commands:
+      - tapOn: "Разрешить"
+- extendedWaitUntil: { visible: "Напоминать о чек-ине, 07:00", timeout: 8000 }
+- tapOn: "Напоминать о чек-ине.*"
+- tapOn: "Изменить имя"
+- extendedWaitUntil: { visible: "Сохранить", timeout: 8000 }
+- waitForAnimationToEnd
+- tapOn: { text: "Имя и фамилия", index: 1 }
+- inputText: "ov"
+- tapOn: "Сохранить"
+- extendedWaitUntil: { visible: "Согласия.*", timeout: 8000 }
+- waitForAnimationToEnd
+- tapOn: "Согласия.*"
+- extendedWaitUntil: { visible: "Готово", timeout: 8000 }
+- waitForAnimationToEnd
+- takeScreenshot: e1-consents
+- tapOn: "Готово"
+- extendedWaitUntil: { visible: "Тема.*", timeout: 8000 }
+- waitForAnimationToEnd
+- scrollUntilVisible: { element: "Тема.*", direction: DOWN, centerElement: true }
+- tapOn: "Тема.*"
+- tapOn: "Тёмная"
+- waitForAnimationToEnd
+- takeScreenshot: e2-dark
+- scrollUntilVisible: { element: "Скачать мои данные.*", direction: UP, centerElement: true }
+- tapOn: "Скачать мои данные.*"
+- extendedWaitUntil: { visible: ".*(Скопировать|Copy).*", timeout: 10000 }
+- takeScreenshot: e3-share
+- launchApp
+- extendedWaitUntil: { visible: "0 из 2", timeout: 60000 }
+- openLink: sportmed://profile
+- extendedWaitUntil: { visible: "Язык.*", timeout: 8000 }
+- waitForAnimationToEnd
+- scrollUntilVisible: { element: "Удалить аккаунт и данные", direction: DOWN, centerElement: true }
+- tapOn: "Удалить аккаунт и данные"
+- extendedWaitUntil: { visible: "Удалить", timeout: 8000 }
+- takeScreenshot: e4-delete
+- tapOn: "Удалить"
+- extendedWaitUntil: { visible: "Далее", timeout: 8000 }
+- stopApp
+- launchApp
+- extendedWaitUntil: { visible: "Далее", timeout: 60000 } # данных нет — снова онбординг
+- runFlow: common/login.yaml
+- extendedWaitUntil: { visible: "0 из 2", timeout: 8000 }
+- openLink: sportmed://profile
+- extendedWaitUntil: { visible: "Язык.*", timeout: 8000 }
+- waitForAnimationToEnd
+- scrollUntilVisible: { element: "Показать примеры.*", direction: DOWN, centerElement: true }
+- tapOn: { text: "Показать примеры", index: 1 }
+- takeScreenshot: e5-demo-on
+- openLink: sportmed://today
+- extendedWaitUntil: { visible: "Это пример, не ваши данные", timeout: 8000 }
+- waitForAnimationToEnd
+- takeScreenshot: e6-today-demo

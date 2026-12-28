@@ -8,6 +8,12 @@ export interface EcgSummary {
 }
 export interface MeasureSummary { kind: MeasureKind; t: number; value: number; min?: number; max?: number; unit: string; title: string; rmssd?: number; sdnn?: number }
 
+/** Итоги одного дня из истории браслета (summarizeDay в band.js). */
+export interface BandDay {
+  date: string;
+  summary: { steps: number; restingHr: number | null; nightHr: number | null; nightSpo2: number | null; nightTemp: number | null; nightHrvIndex: number | null; wornHours: number | null };
+}
+
 export interface BandState {
   status: BandStatus;
   device: { name: string; id: string; firmware?: string; mac?: string; number?: number } | null;
@@ -20,7 +26,7 @@ export interface BandState {
   results: (MeasureSummary | EcgSummary)[];
   error: string;
   settings: { autoHr?: string; autoBp?: string; autoHrv?: string; autoTemp?: string } | null;
-  history: { status: 'reading' | 'done' | 'error'; day?: number; total?: number; days?: unknown[]; error?: string } | null;
+  history: { status: 'reading' | 'done' | 'error'; day?: number; total?: number; days?: BandDay[]; error?: string } | null;
 }
 
 export interface ASPBandApi {

@@ -6,7 +6,7 @@
     "version": "0.1.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
-    "userInterfaceStyle": "light",
+    "userInterfaceStyle": "automatic",
     "backgroundColor": "#F4F3F1",
     "ios": {
       "supportsTablet": false,
@@ -41,6 +41,24 @@
         }
       ],
       "expo-image",
+      [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "Вход в SportMed по Face ID — чтобы ваши данные не увидел посторонний."
+        }
+      ],
+      [
+        "expo-sensors",
+        {
+          "motionPermission": "SportMed считает ваши шаги за день, когда браслет не на руке."
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "enableRemoteNotifications": false
+        }
+      ],
       [
         "react-native-ble-plx",
         {

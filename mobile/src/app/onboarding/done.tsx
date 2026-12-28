@@ -2,7 +2,7 @@
 import { useEffect } from 'react';
 import { View } from 'react-native';
 import { router } from 'expo-router';
-import { Band, useBand } from '@/band';
+import { Band, PREVIEW, useBand } from '@/band';
 import { Button, Icon, Screen, Spacer, Txt } from '@/ui/kit';
 import { MetricFill } from '@/ui/MetricFill';
 import { usePalette } from '@/ui/theme';
@@ -18,9 +18,10 @@ export default function Done() {
   }, [band.status, band.history]);
   const h = band.history;
   const total = h?.total ?? 3;
-  const day = h?.status === 'done' ? total : h?.status === 'reading' ? Math.min((h.day ?? 0) + 1, total) : 2;
+  const day = h?.status === 'done' ? total : h?.status === 'reading' ? Math.min((h.day ?? 0) + 1, total) : PREVIEW ? 2 : 0;
   const staff = isStaff(s.role);
-  const finish = () => { updateSession({ onboarded: true }); router.replace(staff ? '/team' : '/today'); };
+  const reading = PREVIEW || band.status === 'connected';
+  const finish = () => { updateSession({ onboarded: true }); router.replace('/'); };
   return (
     <Screen footer={<Button title="На главную" onPress={finish} />}>
       <Spacer />
@@ -30,7 +31,8 @@ export default function Done() {
           <Icon name="check" size={52} color={ON_GRADIENT.text} />
         </View>
         <Txt v="title" style={{ textAlign: 'center' }}>Всё готово</Txt>
-        {staff ? <Txt v="text" style={{ textAlign: 'center' }}>Команда и сигналы — на главной</Txt> : (
+        {staff ? <Txt v="text" style={{ textAlign: 'center' }}>Команда и сигналы — на главной</Txt>
+          : !reading ? <Txt v="text" style={{ textAlign: 'center' }}>{'Браслет ещё не подключён.\nЭто можно сделать на вкладке «Браслет»'}</Txt> : (
           <>
             <Txt v="text" style={{ textAlign: 'center' }}>{'Забираем данные, которые браслет\nзаписал за 3 дня'}</Txt>
             <View style={{ width: 210, height: 4, borderRadius: 2, backgroundColor: P.track, marginTop: 8, overflow: 'hidden' }}>

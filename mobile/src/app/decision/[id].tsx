@@ -1,52 +1,41 @@
-/* D4 «Решение на сегодня»: допущен, снизить нагрузку, отдых или к врачу. */
+/* D4: решение тренера на сегодня или допуск врача. Допуск главнее решения. */
 import { useState } from 'react';
-import { Pressable, TextInput, View } from 'react-native';
+import { Keyboard, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
-import { Button, Glass, Icon, Screen, TopBar, Txt, glass } from '@/ui/kit';
+import { Button, Screen, TopBar, Txt } from '@/ui/kit';
+import { Alarm, Choices, Note } from '@/ui/form';
 import { ScoreBadge } from '@/ui/people';
-import { usePalette } from '@/ui/theme';
-import { T } from '@/ui/tokens';
-import { ATHLETES, DECISIONS, type Decision } from '@/data/team';
+import { useAthlete } from '@/data/team';
+import { useSession } from '@/data/session';
+import { COACH_OPTIONS, DOCTOR_OPTIONS, doctorTitle, getVerdicts, saveVerdict, type CoachKey, type DoctorKey } from '@/data/decisions';
 
 export default function DecisionScreen() {
-  const P = usePalette();
+  const doctor = useSession().role === 'doctor';
   const { id } = useLocalSearchParams<{ id: string }>();
-  const a = ATHLETES.find((x) => x.id === id) ?? ATHLETES[0];
-  const [d, setD] = useState<Decision>('light');
-  const [comment, setComment] = useState('');
+  const a = useAthlete(id);
+  const was = getVerdicts(a.id), mine = doctor ? was.doctor : was.coach, ban = !doctor && was.doctor?.key === 'stop';
+  const [key, setKey] = useState<CoachKey | DoctorKey | null>(mine && !(ban && (mine.key === 'ok' || mine.key === 'light')) ? mine.key : null);
+  const [comment, setComment] = useState(mine?.comment ?? '');
+  const needText = doctor && key === 'limit' && !comment.trim();
+  const save = () => {
+    if (!key) return;
+    Keyboard.dismiss();
+    saveVerdict(a.id, doctor ? 'doctor' : 'coach', key, comment);
+    if (router.canGoBack()) router.back(); else router.replace(`/athlete/${a.id}`);
+  };
+  const items = doctor ? DOCTOR_OPTIONS : COACH_OPTIONS.map((o) => ({ ...o, disabled: ban && (o.key === 'ok' || o.key === 'light') }));
   return (
-    <Screen gap={14} footer={<>
-      <Txt v="caption" style={{ textAlign: 'center' }}>Решение увидит спортсмен. Оно попадёт в журнал команды с вашим именем и временем.</Txt>
-      <Button title="Сохранить" onPress={() => router.back()} />
+    <Screen gap={16} footer={<>
+      <Txt v="caption" style={{ textAlign: 'center' }}>{a.local ? 'Спортсмен увидит это на главном экране' : 'Пока хранится на этом телефоне'}</Txt>
+      <Button title="Сохранить" disabled={!key || needText} onPress={save} />
     </>}>
-      <TopBar title="Решение на сегодня" />
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-        <ScoreBadge value={a.readiness} size={36} />
-        <Txt v="body">{a.name}</Txt>
-      </View>
-      <Txt v="title" style={{ marginTop: 26 }}>Что делаем?</Txt>
-      <View style={{ gap: 10 }} accessibilityRole="radiogroup">
-        {DECISIONS.map((it) => {
-          const on = it.key === d;
-          return (
-            <Pressable key={it.key} accessibilityRole="radio" accessibilityState={{ checked: on }} onPress={() => setD(it.key)}
-              style={[{ flexDirection: 'row', alignItems: 'center', padding: 16, borderRadius: 22, gap: 12 }, on ? { backgroundColor: P.inv } : glass(P)]}>
-              <View style={{ flex: 1 }}>
-                <Txt v="body" style={{ color: on ? P.onInv : P.ink }}>{it.title}</Txt>
-                <Txt v="caption" style={{ color: on ? P.onInv : P.muted }}>{it.sub}</Txt>
-              </View>
-              <View style={{ width: 22, height: 22, borderRadius: 11, borderWidth: on ? 0 : 1.5, borderColor: P.inkSoft, backgroundColor: on ? P.onInv : 'transparent', alignItems: 'center', justifyContent: 'center' }}>
-                {on ? <Icon name="check" size={14} color={P.inv} /> : null}
-              </View>
-            </Pressable>
-          );
-        })}
-      </View>
-      <Glass radius={22} style={{ padding: 16, gap: 6 }}>
-        <Txt v="caption" tone="ink">Комментарий</Txt>
-        <TextInput value={comment} onChangeText={setComment} multiline placeholder="Например: заменить беговую часть на велосипед" placeholderTextColor={P.muted}
-          accessibilityLabel="Комментарий" style={[T.text, { color: P.ink, minHeight: 44, padding: 0, textAlignVertical: 'top' }]} />
-      </Glass>
+      <TopBar title={doctor ? 'Допуск' : 'Решение на сегодня'} />
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}><ScoreBadge value={a.score} size={44} /><Txt v="body">{a.name}</Txt></View>
+      {!doctor && was.doctor && was.doctor.key !== 'clear' ? <Alarm title={`Врач: ${doctorTitle(was.doctor)!.toLowerCase()}`} text={was.doctor.comment || 'Снять запрет может только врач'} /> : null}
+      <Txt v="title">{doctor ? 'Допускаете?' : 'Что делаем?'}</Txt>
+      <Choices<CoachKey | DoctorKey> items={items} value={key} onChange={setKey} />
+      <Note label={doctor ? 'Комментарий тренеру — без диагноза' : 'Комментарий'} placeholder={doctor ? 'Например: без прыжков до пятницы' : 'Например: заменить бег на велосипед'} value={comment} onChange={setComment} />
+      {needText ? <Txt v="caption">Напишите, чего избегать, — тренер увидит этот текст</Txt> : null}
     </Screen>
   );
 }

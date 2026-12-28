@@ -1,0 +1,19 @@
+# Чужие экраны не открываются ссылкой: до входа и спортсмену.
+appId: kz.sportmed.app
+name: roles
+---
+- launchApp: { clearState: true, permissions: { all: allow } }
+- extendedWaitUntil: { visible: "Далее", timeout: 60000 }
+- openLink: sportmed://athlete/1
+- waitForAnimationToEnd
+- assertNotVisible: "Спортсмен-пример"
+- openLink: sportmed://profile
+- waitForAnimationToEnd
+- assertNotVisible: "Выйти из аккаунта"
+- runFlow: common/login.yaml
+- openLink: sportmed://athlete/1
+- waitForAnimationToEnd
+- assertNotVisible: "Спортсмен-пример"
+- openLink: sportmed://decision/1
+- waitForAnimationToEnd
+- assertNotVisible: "Что делаем.*"

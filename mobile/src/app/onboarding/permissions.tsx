@@ -1,10 +1,12 @@
 /* A9: доступы, чтобы браслет работал 24/7. */
 import { useState, type ReactNode } from 'react';
-import { Platform, Pressable, View } from 'react-native';
+import { Alert, Platform, Pressable, View } from 'react-native';
 import { router } from 'expo-router';
 import { Band, useBand } from '@/band';
 import { Button, Glass, Icon, IconTile, Screen, Spacer, StepHeader, Title, Toggle, Txt } from '@/ui/kit';
 import { usePalette } from '@/ui/theme';
+import { setMorning } from '@/data/reminders';
+import { settingsStore } from '@/data/settings';
 import type { IconName } from '@/ui/icons';
 
 function Tile({ icon, title, right, children, onPress }: { icon: IconName; title: string; right?: ReactNode; children?: ReactNode; onPress?: () => void }) {
@@ -23,7 +25,8 @@ function Tile({ icon, title, right, children, onPress }: { icon: IconName; title
 export default function Permissions() {
   const P = usePalette();
   const band = useBand();
-  const [notify, setNotify] = useState(false);
+  const notify = settingsStore.use().morning != null;
+  const setNotify = (on: boolean) => { setMorning(on ? '08:00' : null).then((ok) => { if (!ok) Alert.alert('Уведомления выключены', 'Разрешите их для SportMed в настройках телефона'); }).catch(() => undefined); };
   const nightOn = band.settings ? band.settings.autoHrv === 'on' && band.settings.autoTemp === 'on' : true;
   const [nightBusy, setNightBusy] = useState(false);
   const toggleNight = async () => {

@@ -1,6 +1,6 @@
 /* Тема: «Как в системе» (по умолчанию), «Светлая» или «Тёмная». Выбор хранится на телефоне. */
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { useColorScheme } from 'react-native';
+import { Appearance, Platform, useColorScheme } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { DARK, LIGHT, type Palette } from './tokens';
 
@@ -17,6 +17,10 @@ export function ThemeProvider({ children, initial }: { children: ReactNode; init
     if (initial) return;
     AsyncStorage.getItem(KEY).then((v) => { if (v === 'light' || v === 'dark' || v === 'system') setPrefState(v); }).catch(() => undefined);
   }, [initial]);
+  /* Клавиатура, системные окна и часы сверху должны быть в той же теме, что и приложение. */
+  useEffect(() => {
+    if (Platform.OS !== 'web') Appearance.setColorScheme(pref === 'system' ? 'unspecified' : pref);
+  }, [pref]);
   const value = useMemo<Ctx>(() => {
     const dark = pref === 'dark' || (pref === 'system' && system === 'dark');
     return {

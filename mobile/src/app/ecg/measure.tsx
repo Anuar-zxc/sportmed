@@ -1,8 +1,12 @@
-/* B6 и B6.1–B6.5: замер ЭКГ и его проблемы. Без браслета (веб-превью) — демонстрация. */
+/* B6 и B6.1–B6.5: замер ЭКГ и его проблемы. Без браслета замера нет: показываем «Нет браслета».
+ * Демонстрация идёт только в веб-просмотре и Expo Go (PREVIEW). */
 import { useEffect, useRef, useState } from 'react';
 import { View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
-import { Band, useBand } from '@/band';
+import { Band, PREVIEW, useBand } from '@/band';
+import { saveEcg } from '@/data/bandLog';
+import { updateMorning } from '@/data/checkin';
+import type { EcgSummary } from '@/band/types';
 import { Button, Glass, Icon, Screen, Spacer, TopBar, Txt } from '@/ui/kit';
 import { Glow, ProgressRing } from '@/ui/visuals';
 import { usePalette } from '@/ui/theme';
@@ -25,6 +29,7 @@ export default function EcgMeasure() {
       Band.measure('ecg').catch(() => undefined);
       return () => { if (Band.state().measuring) Band.stop(); };
     }
+    if (!PREVIEW) return;
     const t = setInterval(() => setDemoPct((p) => Math.min(1, p + 0.04)), 300);
     return () => clearInterval(t);
   }, [live, run, params.state, frozen]);
@@ -34,12 +39,12 @@ export default function EcgMeasure() {
     if (params.state || frozen != null) return;
     if (live && !band.measuring && started.current) {
       const r = band.results[0];
-      if (r && r.kind === 'ecg' && r.t >= started.current) router.replace('/ecg/result');
+      if (r && r.kind === 'ecg' && r.t >= started.current) { saveEcg(r as EcgSummary); router.replace('/ecg/result'); }
     }
-    if (!live && demoPct >= 1) router.replace('/ecg/result');
+    if (PREVIEW && !live && demoPct >= 1) { updateMorning({ ecgAt: Date.now() }); router.replace('/ecg/result?sample=1'); }
   }, [band.measuring, band.results, live, demoPct, params.state, frozen]);
 
-  const problem: EcgProblem | null = params.state ?? (live ? problemFromHint(band.hint) : null);
+  const problem: EcgProblem | null = params.state ?? (live ? problemFromHint(band.hint) : PREVIEW ? null : 'offline');
   const progress = live ? (band.measuring?.progress ?? 0) / 100 : demoPct;
   const bpm = live ? band.live : 72;
 
@@ -47,7 +52,7 @@ export default function EcgMeasure() {
     const pr = ECG_PROBLEMS[problem];
     return (
       <View style={{ flex: 1, backgroundColor: P.bg }}>
-        <Screen footer={<Button kind="secondary" title={pr.action} onPress={() => (pr.action === 'Понятно' ? router.back() : setRun(run + 1))} />}>
+        <Screen footer={<Button kind="secondary" title={pr.action} onPress={() => (problem === 'offline' ? router.push('/onboarding/pair') : pr.action === 'Понятно' ? router.back() : setRun(run + 1))} />}>
           <Glow metric="ecg" size={380} opacity={0.15} style={{ top: 170, left: 5 }} />
           <TopBar title="ЭКГ и HRV" />
           <Spacer />

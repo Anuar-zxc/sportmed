@@ -1,8 +1,8 @@
 /* Градиентная заливка карточек показателей — точная копия слоёв из Figma:
  * линейный градиент от тёмного края к светлому, сверху блик и тень двумя радиальными.
  * Матрицы — gradientTransform из макета; SVG ждёт обратную матрицу в долях карточки. */
-import { useId } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { useId, useRef, useState } from 'react';
+import { StyleSheet, View, type LayoutChangeEvent } from 'react-native';
 import Svg, { Defs, LinearGradient, RadialGradient, Rect, Stop } from 'react-native-svg';
 import { METRIC, type MetricKey } from './tokens';
 
@@ -26,9 +26,17 @@ export function MetricFill({ metric, radius = 0 }: { metric: MetricKey; radius?:
   const raw = useId();
   const id = 'g' + raw.replace(/[^a-zA-Z0-9]/g, '');
   const c = METRIC[metric];
+  /* react-native-svg не перерисовывает «100 %», когда карточка меняет размер, — пересоздаём рисунок. */
+  const size = useRef('');
+  const [version, setVersion] = useState(0);
+  const onLayout = (e: LayoutChangeEvent) => {
+    const next = `${Math.round(e.nativeEvent.layout.width)}x${Math.round(e.nativeEvent.layout.height)}`;
+    if (size.current && size.current !== next) setVersion((v) => v + 1);
+    size.current = next;
+  };
   return (
-    <View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderRadius: radius, overflow: 'hidden' }]}>
-      <Svg width="100%" height="100%">
+    <View pointerEvents="none" onLayout={onLayout} style={[StyleSheet.absoluteFill, { borderRadius: radius, overflow: 'hidden' }]}>
+      <Svg key={version} width="100%" height="100%">
         <Defs>
           <LinearGradient id={id + 'l'} x1="0" y1="0.5" x2="1" y2="0.5" gradientUnits="objectBoundingBox" gradientTransform={T_LIN}>
             <Stop offset="0" stopColor={c.from} />

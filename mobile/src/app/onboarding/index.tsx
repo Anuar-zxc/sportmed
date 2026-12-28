@@ -1,6 +1,6 @@
 /* A1–A3: три экрана интро — по одной мысли на экран. */
 import { useState } from 'react';
-import { View } from 'react-native';
+import { Pressable, View } from 'react-native';
 import { router } from 'expo-router';
 import { Button, Chip, GradientCard, Screen, Spacer, Title, Txt } from '@/ui/kit';
 import { Dots, Glow, PhotoHeader } from '@/ui/visuals';
@@ -19,7 +19,10 @@ export default function Intro() {
   const last = i === SLIDES.length - 1;
   return (
     <View style={{ flex: 1 }}>
-      <Screen scroll={false} footer={<Button title={last ? 'Начать' : 'Далее'} onPress={() => (last ? router.push('/onboarding/code') : setI(i + 1))} />}>
+      <Screen scroll={false} footer={<View style={{ gap: 6 }}>
+        <Button title={last ? 'Начать' : 'Далее'} onPress={() => (last ? router.push('/onboarding/role') : setI(i + 1))} />
+        <Pressable accessibilityRole="button" disabled={last} onPress={() => router.push('/onboarding/role')} style={{ height: 40, alignItems: 'center', justifyContent: 'center', opacity: last ? 0 : 1 }}><Txt v="small">Сразу ко входу</Txt></Pressable>
+      </View>}>
         {slide.photo ? <PhotoHeader source={slide.photo} /> : (
           <>
             <Glow metric="readiness" size={380} style={{ top: 60, left: 5 }} />

@@ -1,0 +1,25 @@
+# Тренировка за вчера попадает во вчерашний день, ошибочную можно удалить.
+appId: kz.sportmed.app
+name: diary
+---
+- runFlow: common/login.yaml
+- openLink: sportmed://diary
+- extendedWaitUntil: { visible: "Записей пока нет", timeout: 8000 }
+- waitForAnimationToEnd
+- tapOn: "Добавить тренировку"
+- extendedWaitUntil: { visible: "Как прошло.*", timeout: 8000 }
+- waitForAnimationToEnd
+- tapOn: "Вчера"
+- tapOn: "Силовая"
+- tapOn: "5"
+- takeScreenshot: v1-yesterday
+- tapOn: "Сохранить"
+- extendedWaitUntil: { visible: "90 мин × 5 = 450", timeout: 8000 }
+- waitForAnimationToEnd
+- assertVisible: "Вчера"
+- assertNotVisible: "Сегодня"
+- takeScreenshot: v2-diary
+- tapOn: "Удалить.*"
+- extendedWaitUntil: { visible: "Удалить тренировку.*", timeout: 8000 }
+- tapOn: "Удалить"
+- extendedWaitUntil: { visible: "Записей пока нет", timeout: 8000 }
