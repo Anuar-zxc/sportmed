@@ -22,7 +22,7 @@ class CheckinBody(BaseModel):
 @router.post("/checkins", status_code=201, tags=["Чек-ин"], responses={200: {"description": "Этот ответ уже принят"}})
 def post_checkin(body: CheckinBody, response: Response, db: Db, svc: Svc) -> dict[str, str]:
     """Зашифрованный ответ спортсмена. Повторная отправка безопасна."""
-    status = checkins.accept(db, svc, body.team, body.athlete, body.blob)
+    status = checkins.accept_link(db, svc, body.team, body.athlete, body.blob)
     db.commit()
     if status == "duplicate":
         response.status_code = 200

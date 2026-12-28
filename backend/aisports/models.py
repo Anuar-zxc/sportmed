@@ -29,7 +29,9 @@ from sqlalchemy.dialects.postgresql import ARRAY, INET, JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 ROLES = ("doctor", "coach", "psych", "admin")
-CONSENTS = ("health", "coach", "research")
+STAFF_CONSENTS = ("health", "coach", "research")  # отмечает администратор команды
+CONSENTS = (*STAFF_CONSENTS, "personal", "adult")  # последние два спортсмен отмечает в приложении
+CLEARANCES = ("ok", "light", "rest", "doctor")
 DECISION_RULES = ("load", "model", "low", "sleep", "self", "hrv", "crp", "vitd", "team-food")
 AUDIT_KINDS = ("role", "staff", "consent", "access", "decision", "checkin", "athlete", "data", "report", "system")
 
@@ -121,6 +123,27 @@ class LoginSession(Base):
     expires_at: Mapped[datetime] = mapped_column(index=True)
 
 
+class Phone(Base):
+    """Доступ к приложению: у человека один телефон. Код вводят один раз, дальше телефон входит со своим ключом."""
+
+    __tablename__ = "phones"
+    __table_args__ = (
+        CheckConstraint("num_nonnulls(athlete_id, user_id) = 1", name="owner"),
+        CheckConstraint("num_nulls(code_hash, code_expires_at) IN (0, 2)", name="code"),
+        CheckConstraint("num_nulls(key_hash, device, connected_at, last_seen_at) IN (0, 4)", name="key"),
+        CheckConstraint("length(device) BETWEEN 1 AND 60", name="device"),
+    )
+    id: Mapped[int] = _pk()
+    athlete_id: Mapped[int | None] = mapped_column(ForeignKey("athletes.id", ondelete="CASCADE"), unique=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), unique=True)
+    code_hash: Mapped[bytes | None] = mapped_column(unique=True)
+    code_expires_at: Mapped[datetime | None]
+    key_hash: Mapped[bytes | None] = mapped_column(unique=True)
+    device: Mapped[str | None]
+    connected_at: Mapped[datetime | None]
+    last_seen_at: Mapped[datetime | None]
+
+
 class PasswordLink(Base):
     """Одноразовая ссылка: первый пароль или новый взамен забытого."""
 
@@ -136,7 +159,7 @@ class PasswordLink(Base):
 
 
 class LoginFailure(Base):
-    """Неудачные входы за последние сутки — для ограничения перебора."""
+    """Неудачные входы за последние сутки — для ограничения перебора паролей и кодов приложения."""
 
     __tablename__ = "login_failures"
     __table_args__ = (
@@ -184,11 +207,37 @@ class DayRecord(Base):
 
 class Consent(Base):
     __tablename__ = "consents"
-    __table_args__ = (CheckConstraint(_in("kind", CONSENTS), name="kind"),)
+    __table_args__ = (
+        CheckConstraint(_in("kind", CONSENTS), name="kind"),
+        CheckConstraint("length(version) <= 20", name="version"),
+    )
     athlete_id: Mapped[int] = mapped_column(ForeignKey("athletes.id", ondelete="CASCADE"), primary_key=True)
     kind: Mapped[str] = mapped_column(primary_key=True)
     given: Mapped[bool]
+    by_athlete: Mapped[bool] = mapped_column(server_default=text("false"))  # сам, в приложении
+    version: Mapped[str | None]  # редакция текста, который спортсмен принял в приложении
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
+
+
+class Clearance(Base):
+    """Решение врача или тренера на день. status = NULL — решение отменено (кабинетам нужно об этом узнать)."""
+
+    __tablename__ = "clearances"
+    __table_args__ = (
+        ForeignKeyConstraint(["team_id", "athlete_id"], ["athletes.team_id", "athletes.id"], ondelete="CASCADE"),
+        CheckConstraint(_in("status", CLEARANCES), name="status"),
+        Index("clearances_team_id_rev_idx", "team_id", "rev"),
+        Index("clearances_team_id_athlete_id_idx", "team_id", "athlete_id"),
+    )
+    athlete_id: Mapped[int] = mapped_column(primary_key=True)
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    team_id: Mapped[int]
+    status: Mapped[str | None]
+    comment: Mapped[bytes | None]
+    decided_by: Mapped[str]  # имя и должность на момент решения
+    by_doctor: Mapped[bool]
+    decided_at: Mapped[datetime] = _now()
+    rev: Mapped[int]
 
 
 class Decision(Base):

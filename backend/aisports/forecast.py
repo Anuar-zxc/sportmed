@@ -12,6 +12,8 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
+from .records import ANSWERED
+
 NAN = math.nan
 WELLNESS = ("fatigue", "mood", "readiness", "sleep_duration", "sleep_quality", "soreness", "stress")
 GROUPS = (
@@ -167,9 +169,8 @@ def derive(
 ) -> dict[str, dict[str, Any]]:
     """Производные по дням: status и mental — за каждый чек-ин, fc — прогноз за последние дни."""
     out: dict[str, dict[str, Any]] = {}
-    answered = ("readiness", "fatigue", "soreness", "sleep_quality", "stress", "mood")
     for day, r in records.items():
-        if any(r.get(k) is not None for k in answered):
+        if any(r.get(k) is not None for k in ANSWERED):
             out[day.isoformat()] = {"status": status(r), "mental": mental(r)}
     s = series(records, today)
     n = len(s["readiness"])

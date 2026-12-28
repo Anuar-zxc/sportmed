@@ -11,10 +11,10 @@ from pydantic import BaseModel, Field, ValidationError
 
 from . import records
 from .audit import Actor, record
-from .changes import Profile, PublicId, Rejected, check_day
-from .errors import ApiError
-from .models import Consent
-from .teamdata import MAX_ATHLETES, TeamData
+from .changes import Profile, PublicId
+from .errors import ApiError, Rejected
+from .models import STAFF_CONSENTS, Consent
+from .teamdata import MAX_ATHLETES, TeamData, check_day
 
 
 class ImportedAthlete(Profile):
@@ -64,7 +64,7 @@ def run(data: TeamData, body: ImportBody, actor: Actor) -> dict[str, int]:
     for public_id, kinds in body.consents.items():
         athlete = data.athletes.get(public_id)
         for kind, given in kinds.items():
-            if athlete and kind in ("health", "coach", "research") and not data.db.get(Consent, (athlete.id, kind)):
+            if athlete and kind in STAFF_CONSENTS and not data.db.get(Consent, (athlete.id, kind)):
                 data.db.add(Consent(athlete_id=athlete.id, kind=kind, given=given))
                 data.touch(athlete)
     if data.changed:

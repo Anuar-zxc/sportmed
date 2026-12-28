@@ -110,17 +110,22 @@ def actor_for(user: User, roles: frozenset[str], acting: str | None = None) -> A
     return Actor(user.id, user.name, ROLE_TITLES[role])
 
 
-def _team_access(team_id: str, request: Request, user: CurrentUser, db: Db) -> TeamAccess:
+def find_team(db: Session, user: User, team_id: str, acting: str | None,
+              allowed: frozenset[str] = frozenset(ROLES)) -> TeamAccess:
+    """Команда и права сотрудника в ней. allowed — какие роли здесь действуют: в приложении не все."""
     row = db.execute(
         select(Team, Membership).join(Membership, Membership.team_id == Team.id).where(
             Team.public_id == team_id, Membership.user_id == user.id, Membership.active)
     ).one_or_none()
-    if row is None:
+    roles = frozenset(row[1].roles) & allowed if row else frozenset[str]()
+    if row is None or not roles:
         # Чужая команда и несуществующая неотличимы
         raise ApiError(404, "no_team", "Команда не найдена или доступ закрыт")
-    team, membership = row
-    roles = frozenset(membership.roles)
-    return TeamAccess(team, user, roles, actor_for(user, roles, request.headers.get("x-asp-role")))
+    return TeamAccess(row[0], user, roles, actor_for(user, roles, acting))
+
+
+def _team_access(team_id: str, request: Request, user: CurrentUser, db: Db) -> TeamAccess:
+    return find_team(db, user, team_id, request.headers.get("x-asp-role"))
 
 
 Access = Annotated[TeamAccess, Depends(_team_access)]

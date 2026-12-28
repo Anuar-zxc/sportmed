@@ -5,7 +5,7 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
-from sqlalchemy import delete, func, select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .. import accounts
@@ -15,7 +15,7 @@ from ..audit import record
 from ..changes import Title
 from ..errors import ApiError
 from ..models import ROLES, LoginSession, Membership, Team, User
-from ..state import millis
+from ..teamdata import millis
 
 router = APIRouter(prefix="/teams/{team_id}/members", tags=["Сотрудники"])
 Roles = Annotated[list[Literal["doctor", "coach", "psych", "admin"]], Field(min_length=1, max_length=4)]
@@ -95,7 +95,7 @@ def change_member(user_id: int, body: MemberPatch, access: Admin, db: Db) -> Non
         record(db, team.id, access.actor, "member.unblocked" if body.active else "member.blocked", name=user.name)
         db.flush()
         if not accounts.teams_of(db, user.id):
-            db.execute(delete(LoginSession).where(LoginSession.user_id == user.id))
+            accounts.close_everywhere(db, user)
     db.commit()
 
 

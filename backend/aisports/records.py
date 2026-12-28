@@ -12,9 +12,11 @@ from pydantic import BaseModel, ConfigDict, Field, PlainValidator, ValidationErr
 
 LOAD_FIELDS = frozenset({"srpe", "hi", "sessions", "strength", "rpe"})
 ANSWER_FIELDS = frozenset({"mood", "stress"})
+ANSWERED = ("readiness", "fatigue", "soreness", "sleep_quality", "stress", "mood")  # есть хоть одно — чек-ин был
 # Индексы рисков заболеваний, которые браслет присылает после ЭКГ, — медицинская информация
 ECG_RISKS = frozenset({"heartRisk", "myocarditis", "chd", "atherosclerosis"})
 STAFF_ROLES = frozenset({"doctor", "coach", "psych"})
+ATHLETE = "athlete"  # не роль сотрудника, а сам спортсмен в приложении: видит только свои данные
 
 
 def _between(lo: float, hi: float) -> PlainValidator:
@@ -161,6 +163,9 @@ def hidden_fields(roles: Iterable[str]) -> frozenset[str]:
 
     Настроение и стресс — только психолог (остальным — обобщённый статус), заметка спортсмена —
     врач и психолог (в ней пишут и о боли), нагрузка — врач и тренер.
+
+    Сам спортсмен настроение, стресс и заметку обратно не получает: код для входа ему выдаёт врач или тренер,
+    и тот, кто ввёл бы этот код вместо спортсмена, прочитал бы скрытое от него.
     """
     r = frozenset(roles)
     hidden: frozenset[str] = frozenset()
@@ -168,16 +173,16 @@ def hidden_fields(roles: Iterable[str]) -> frozenset[str]:
         hidden |= ANSWER_FIELDS
     if not r & {"doctor", "psych"}:
         hidden |= {"note"}
-    if not r & {"doctor", "coach"}:
+    if not r & {"doctor", "coach", ATHLETE}:
         hidden |= LOAD_FIELDS
     return hidden
 
 
 def visible(record: Mapping[str, Any], roles: Iterable[str]) -> dict[str, Any]:
     r = frozenset(roles)
-    if not r & STAFF_ROLES:
+    if not r & (STAFF_ROLES | {ATHLETE}):
         # Администратору — только был ли чек-ин
-        return {"ci": True} if record.get("readiness") is not None else {}
+        return {"ci": True} if any(record.get(k) is not None for k in ANSWERED) else {}
     hidden = hidden_fields(r)
     out = {k: v for k, v in record.items() if k not in hidden}
     assessment = ((out.get("band") or {}).get("ecg") or {}).get("assessment")

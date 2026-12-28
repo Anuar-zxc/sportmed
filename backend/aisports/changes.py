@@ -12,10 +12,11 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter, ValidationError
 from sqlalchemy import select
 
-from . import records
+from . import clearances, records
 from .audit import Actor, record
+from .errors import Rejected
 from .models import Athlete, Consent, Decision
-from .teamdata import MAX_ATHLETES, TeamData
+from .teamdata import MAX_ATHLETES, TeamData, check_day
 
 PublicId = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,40}$")]
 Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)]
@@ -85,22 +86,24 @@ class DecisionSet(_Op):
     status: Literal["accepted", "declined"] | None
 
 
+class Verdict(_Op):
+    """Решение на день — общее для кабинета и приложения. status = null отменяет решение."""
+
+    status: Literal["ok", "light", "rest", "doctor"] | None
+    comment: Annotated[str, StringConstraints(strip_whitespace=True, max_length=clearances.COMMENT_MAX)] | None = None
+
+
+class ClearanceSet(Verdict):
+    op: Literal["clearance.set"]
+    athlete: PublicId
+    day: date
+
+
 Op = Annotated[
-    AthletePut | AthleteDelete | RecordPatch | RecordDelete | RecordMove | ConsentSet | DecisionSet,
+    AthletePut | AthleteDelete | RecordPatch | RecordDelete | RecordMove | ConsentSet | DecisionSet | ClearanceSet,
     Field(discriminator="op"),
 ]
 _OP: TypeAdapter[Op] = TypeAdapter(Op)
-
-
-class Rejected(Exception):
-    def __init__(self, code: str, message: str) -> None:
-        super().__init__(message)
-        self.code, self.message = code, message
-
-
-def check_day(day: date) -> None:
-    if not date(2000, 1, 1) <= day <= datetime.now(UTC).date() + timedelta(days=2):
-        raise Rejected("bad_day", f"Дата {day:%d.%m.%Y} вне допустимого диапазона")
 
 
 class Changes:
@@ -169,6 +172,10 @@ class Changes:
             self._consent(op)
         elif isinstance(op, DecisionSet):
             self._decision(op)
+        elif isinstance(op, ClearanceSet):
+            self._need(clearances.ROLES)
+            clearances.put(self.data, self._athlete(op.athlete), op.day, op.status, op.comment or None,
+                           self.roles, self.actor)
         else:
             self._need(records.STAFF_ROLES)
             check_day(op.day)
@@ -213,11 +220,10 @@ class Changes:
         row = self.data.db.get(Consent, (a.id, op.kind))
         if row is not None and row.given == op.given:
             return
-        if row is None:
-            self.data.db.add(Consent(athlete_id=a.id, kind=op.kind, given=op.given))
-            self.data.db.flush()
-        else:
-            row.given = op.given
+        row = row or Consent(athlete_id=a.id, kind=op.kind)
+        row.given, row.by_athlete, row.version = op.given, False, None
+        self.data.db.add(row)
+        self.data.db.flush()
         self.data.touch(a)
         self._log("consent", a, kind=op.kind, given=op.given)
 

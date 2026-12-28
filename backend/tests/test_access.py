@@ -5,7 +5,7 @@ from typing import Any
 
 import pytest
 
-from .conftest import Browser, Team, athlete
+from .conftest import Browser, Phone, Team, athlete
 
 
 def team_routes(app: Any) -> list[tuple[str, str]]:
@@ -13,10 +13,12 @@ def team_routes(app: Any) -> list[tuple[str, str]]:
             for path, methods in app.openapi()["paths"].items() if "{team_id}" in path for method in methods]
 
 
+DAY = "2026-12-28"
 BODIES = {
     "/changes": {"ops": []}, "": {"name": "Взлом"}, "/invites": {"athletes": ["p1"]}, "/reports": {"type": "team"},
     "/import": {"athletes": [{"id": "p9", "name": "Чужой"}]},
     "/members": {"name": "Чужой", "email": "x@sport.test", "roles": ["admin"]}, "/members/{user_id}": {"name": "Чужой"},
+    "/app-codes": {"athletes": ["p1"]}, "/clearances/{athlete}/{day}": {"status": "ok"},
 }
 
 
@@ -33,13 +35,17 @@ def test_every_team_route_is_closed(app: Any, victim: tuple[Team, Browser], team
     uid = admin.call("GET", "/session")["user"]["id"]
     before = admin.state()
     stranger = team.join("stranger", ["admin", "doctor", "coach", "psych"])
-    guest = Browser(app)
+    phone = Phone(app)
+    phone.sign_in(stranger.own_code())
     routes = team_routes(app)
-    assert len(routes) >= 13
+    assert len(routes) >= 18
     for method, path in routes:
-        url = path.format(team_id=target.id, user_id=uid)
+        # Адреса приложения проверяет телефон чужого врача, остальные — его кабинет
+        client, guest = (phone, Phone(app)) if path.startswith("/app/") else (stranger, Browser(app))
+        path = path.removeprefix("/app")
+        url = path.format(team_id=target.id, user_id=uid, athlete="p1", day=DAY)
         body = BODIES.get(path.removeprefix("/teams/{team_id}"))
-        assert stranger.fails(method, url, body, 404) == "no_team", path
+        assert client.fails(method, url, body, 404) == "no_team", path
         assert guest.fails(method, url, body, 401) == "signed_out", path
     assert stranger.fails("GET", "/teams/AAAAAAAAAAAA/state", status=404) == "no_team"  # как несуществующая
     assert admin.state() == before

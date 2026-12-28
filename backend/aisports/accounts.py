@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from .access import actor_for, open_session
 from .audit import Actor, record
 from .errors import ApiError
-from .models import LoginFailure, LoginSession, Membership, PasswordLink, Team, User
+from .models import LoginFailure, LoginSession, Membership, PasswordLink, Phone, Team, User
 from .security import new_token, password_problem, token_hash
 from .services import Services
 
@@ -49,14 +49,17 @@ def log_everywhere(db: Session, user: User, code: str) -> None:
 
 
 # ---------- вход ----------
-def _throttle(db: Session, email_key: bytes, ip: str) -> None:
-    since = datetime.now(UTC) - WINDOW
+def throttle(db: Session, key: bytes, ip: str, max_pair: int, max_key: int) -> None:
+    """Остановить перебор. key — что подбирают: отпечаток почты или общий на все коды приложения."""
+    now = datetime.now(UTC)
+    db.execute(delete(LoginFailure).where(LoginFailure.at < now - timedelta(days=1)))
+    since = now - WINDOW
     recent = LoginFailure.at > since
-    same_email, same_ip = LoginFailure.email_key == email_key, LoginFailure.ip == ip
-    pair, email, address = db.execute(select(
-        func.count().filter(same_email, same_ip), func.count().filter(same_email), func.count().filter(same_ip),
-    ).where(recent, same_email | same_ip)).one()
-    if pair >= MAX_PAIR or email >= MAX_EMAIL or address >= MAX_IP:
+    same_key, same_ip = LoginFailure.email_key == key, LoginFailure.ip == ip
+    pair, total, address = db.execute(select(
+        func.count().filter(same_key, same_ip), func.count().filter(same_key), func.count().filter(same_ip),
+    ).where(recent, same_key | same_ip)).one()
+    if pair >= max_pair or total >= max_key or address >= MAX_IP:
         raise ApiError(429, "too_many", "Слишком много попыток входа. Подождите 15 минут.",
                        retry_after=int(WINDOW.total_seconds()))
 
@@ -64,8 +67,7 @@ def _throttle(db: Session, email_key: bytes, ip: str) -> None:
 def check_password(db: Session, svc: Services, email: str, password: str, ip: str) -> User:
     """Проверить почту и пароль. Неудача записывается сразу: подбор ограничен, в том числе и для вошедшего."""
     key = svc.vault.index(email.strip().lower())
-    _throttle(db, key, ip)
-    db.execute(delete(LoginFailure).where(LoginFailure.at < datetime.now(UTC) - timedelta(days=1)))
+    throttle(db, key, ip, MAX_PAIR, MAX_EMAIL)
     user = by_email(db, email)
     if not svc.passwords.verify(user.password_hash if user else None, password) or user is None:
         db.add(LoginFailure(email_key=key, ip=ip))
@@ -88,14 +90,20 @@ def sign_in(db: Session, svc: Services, email: str, password: str, ip: str, resp
 
 
 # ---------- пароли ----------
+def close_everywhere(db: Session, user: User) -> None:
+    """Закрыть все открытые кабинеты сотрудника и отключить его телефон."""
+    db.execute(delete(LoginSession).where(LoginSession.user_id == user.id))
+    db.execute(delete(Phone).where(Phone.user_id == user.id))
+
+
 def set_password(db: Session, svc: Services, user: User, password: str) -> None:
-    """Новый пароль закрывает все открытые кабинеты и гасит выданные ссылки."""
+    """Новый пароль закрывает все открытые кабинеты, отключает телефон и гасит выданные ссылки."""
     problem = password_problem(password, user.email)
     if problem:
         raise ApiError(422, "weak_password", problem)
     user.password_hash = svc.passwords.hash(password)
     user.password_set_at = datetime.now(UTC)
-    db.execute(delete(LoginSession).where(LoginSession.user_id == user.id))
+    close_everywhere(db, user)
     db.execute(delete(PasswordLink).where(PasswordLink.user_id == user.id))
 
 

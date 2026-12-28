@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -13,13 +14,14 @@ from pydantic import TypeAdapter, ValidationError
 from sqlalchemy import Connection, select, text
 from sqlalchemy.orm import Session
 
-from . import accounts
+from . import accounts, demo
 from .audit import OPERATOR, record
 from .config import ConfigError, _read, database_url, load_settings, parse_data_key
 from .crypto import Vault, b64u
 from .errors import ApiError
 from .models import ROLES, Membership, Team, User
 from .services import Services, check_key, make_engine
+from .teamdata import TeamData
 from .teams import create_team
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -75,6 +77,10 @@ def add_team(svc: Services, args: argparse.Namespace) -> None:
         record(db, team.id, OPERATOR, "team.created")
         roles = [r for r in ROLES if r in args.roles.split(",")]
         user, token = accounts.add_member(db, team, OPERATOR, args.admin_name, args.admin_email, roles)
+        if args.demo:
+            data = TeamData(db, svc.vault, team).lock()
+            demo.fill(data, datetime.now(demo.ZONE).date())
+            data.finish()
         db.commit()
         print(f"Команда «{team.name}»: {team.public_id}")
         if token:
@@ -136,6 +142,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--admin-name", required=True)
     p.add_argument("--admin-email", required=True)
     p.add_argument("--roles", default="admin", help="через запятую: " + ",".join(ROLES))
+    p.add_argument("--demo", action="store_true", help="заполнить вымышленными спортсменами с историей за два месяца")
     sub.add_parser("teams", help="команды и сотрудники")
     p = sub.add_parser("password-link", help="одноразовая ссылка для нового пароля")
     p.add_argument("--email", required=True)

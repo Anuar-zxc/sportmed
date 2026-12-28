@@ -2,17 +2,27 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from .crypto import Vault
+from .errors import Rejected
 from .models import Athlete, DayRecord, Team
 
 MAX_ATHLETES = 60
 Key = tuple[int, date]
+
+
+def millis(t: datetime) -> int:
+    return int(t.timestamp() * 1000)
+
+
+def check_day(day: date) -> None:
+    if not date(2000, 1, 1) <= day <= datetime.now(UTC).date() + timedelta(days=2):
+        raise Rejected("bad_day", f"Дата {day:%d.%m.%Y} вне допустимого диапазона")
 
 
 def link_key(vault: Vault, team: Team) -> str:

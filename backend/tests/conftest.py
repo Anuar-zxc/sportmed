@@ -14,7 +14,7 @@ from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import httpx2 as httpx
 import psycopg
@@ -96,17 +96,20 @@ def app(database: None) -> Iterator[Any]:
         yield app
 
 
-class Browser:
-    """Один человек в своём браузере."""
+class Client:
+    """Один человек со своего адреса."""
+
+    root = "/api/v1"
+    headers: ClassVar[dict[str, str]] = {}
 
     def __init__(self, app: Any, ip: str | None = None) -> None:
         n = next(_ip)
-        self.http = TestClient(app, base_url=ORIGIN, headers={"X-ASP-Client": "test", "Origin": ORIGIN},
+        self.http = TestClient(app, base_url=ORIGIN, headers=self.headers,
                                client=(ip or f"10.1.{n // 250}.{n % 250 + 1}", 40000))
         self.team = ""
 
     def call(self, method: str, path: str, body: Any = None, status: int = 200, **headers: str) -> Any:
-        r: httpx.Response = self.http.request(method, f"/api/v1{path}", json=body, headers=headers)
+        r: httpx.Response = self.http.request(method, f"{self.root}{path}", json=body, headers=headers)
         assert r.status_code == status, f"{method} {path}: {r.status_code} {r.text[:500]}"
         return r.json() if r.content else None
 
@@ -115,6 +118,30 @@ class Browser:
         error = self.call(method, path, body, status)["error"]
         assert error["message"]
         return error["code"]
+
+
+class Phone(Client):
+    """Приложение на телефоне: без cookie и заголовков кабинета, только ключ."""
+
+    root = "/api/v1/app"
+
+    def sign_in(self, code: str, device: str = "iPhone 15") -> Any:
+        me = self.call("POST", "/session", {"code": code, "device": device}, 201)
+        self.http.headers["Authorization"] = f"Bearer {me.pop('key')}"
+        return me
+
+    def agree(self, adult: bool = True, health: bool = True) -> Any:
+        return self.call("PUT", "/consents", {"personal": True, "health": health, "adult": adult, "version": "1.4"})
+
+    def day(self, day: str) -> Any:
+        state = self.call("GET", "/state")
+        return state["records"].get(state["athletes"][0]["id"], {}).get(day)
+
+
+class Browser(Client):
+    """Сотрудник в кабинете."""
+
+    headers: ClassVar[dict[str, str]] = {"X-ASP-Client": "test", "Origin": ORIGIN}
 
     def sign_in(self, email: str, password: str = PASSWORD, status: int = 201) -> Any:
         return self.call("POST", "/session", {"email": email, "password": password}, status)
@@ -140,6 +167,13 @@ class Browser:
 
     def audit(self) -> list[dict[str, Any]]:
         return self.on_team("GET", "/audit")["items"]
+
+    def code_for(self, athlete: str = "p1") -> str:
+        """Код для приложения спортсмена."""
+        return self.on_team("POST", "/app-codes", {"athletes": [athlete]}, 201)[athlete]["code"]
+
+    def own_code(self) -> str:
+        return self.call("POST", "/session/phone", status=201)["code"]
 
 
 class Team:

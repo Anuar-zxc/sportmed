@@ -7,14 +7,14 @@ from fastapi import APIRouter, Query, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
-from .. import audit, importing, state
+from .. import audit, importing, phones, state
 from ..access import Access, Db, Svc, TeamAccess
 from ..changes import Changes, PublicId, Title
 from ..crypto import invite_hash
 from ..errors import ApiError
-from ..models import AuditEvent
+from ..models import AuditEvent, Phone
 from ..records import STAFF_ROLES
-from ..teamdata import TeamData, link_key
+from ..teamdata import TeamData, link_key, millis
 from ..teams import rotate_link_key
 
 router = APIRouter(prefix="/teams/{team_id}", tags=["Команда"])
@@ -31,7 +31,7 @@ class TeamPatch(BaseModel):
     name: Title
 
 
-class InviteRequest(BaseModel):
+class AthleteList(BaseModel):
     athletes: Annotated[list[PublicId], Field(min_length=1, max_length=60)]
 
 
@@ -75,7 +75,7 @@ def rename_team(body: TeamPatch, access: Access, db: Db, svc: Svc) -> None:
 
 
 @router.post("/invites")
-def issue_invites(body: InviteRequest, access: Access, db: Db, svc: Svc) -> list[dict[str, str]]:
+def issue_invites(body: AthleteList, access: Access, db: Db, svc: Svc) -> list[dict[str, str]]:
     """Личные ссылки на чек-ин (часть после «#»). Ключ команды сервер не отдаёт никому."""
     data = TeamData(db, svc.vault, access.team)
     key, out, last = link_key(svc.vault, access.team), [], None
@@ -102,6 +102,46 @@ def rotate_links(access: Access, db: Db, svc: Svc) -> None:
     data.changed = True
     data.finish()
     db.commit()
+
+
+# ---------- приложение спортсмена ----------
+@router.get("/phones")
+def list_phones(access: Access, db: Db, svc: Svc) -> dict[str, dict[str, Any]]:
+    """Кто из спортсменов вошёл в приложение и кому выдан код."""
+    access.need("doctor", "coach", "admin")
+    data = TeamData(db, svc.vault, access.team)
+    ids = {a.id: public_id for public_id, a in data.athletes.items()}
+    found = {p.athlete_id: p for p in db.scalars(select(Phone).where(Phone.athlete_id.in_(ids)))}
+    return {public_id: phones.info(found.get(row_id)) for row_id, public_id in ids.items()}
+
+
+@router.post("/app-codes", status_code=201)
+def issue_app_codes(body: AthleteList, access: Access, db: Db, svc: Svc) -> dict[str, dict[str, Any]]:
+    """Личные коды для входа в приложение. По коду открываются данные о здоровье, поэтому администратор без
+    роли врача или тренера выдать его не может: иначе он прочитал бы то, чего не видит в кабинете."""
+    access.need(*phones.APP_ROLES)
+    data = TeamData(db, svc.vault, access.team).lock()
+    chosen = [data.athletes[i] for i in dict.fromkeys(body.athletes) if i in data.athletes]
+    if not chosen:
+        raise ApiError(404, "no_athlete", "Спортсмена уже нет в составе")
+    out = {}
+    for a in chosen:
+        code, expires = phones.issue_code(db, svc, a)
+        out[a.public_id] = {"code": code, "expires": millis(expires)}
+    audit.record(db, access.team.id, access.actor, "app.codes", chosen[0].id if len(chosen) == 1 else None,
+                 n=len(chosen))
+    db.commit()
+    return out
+
+
+@router.delete("/phones/{athlete}", status_code=204)
+def disconnect_phone(athlete: PublicId, access: Access, db: Db, svc: Svc) -> None:
+    """Отключить телефон спортсмена и погасить его код."""
+    access.need("doctor", "coach", "admin")
+    a = TeamData(db, svc.vault, access.team).athletes.get(athlete)
+    if a and phones.disconnect(db, a):
+        audit.record(db, access.team.id, access.actor, "app.disconnected", a.id)
+        db.commit()
 
 
 @router.post("/import")
@@ -133,7 +173,7 @@ def read_audit(access: Access, db: Db, svc: Svc, before: int | None = None,
     data = TeamData(db, svc.vault, access.team)
     names = {a.id: data.profile(a)["name"] for a in data.athletes.values()}
     return {
-        "items": [{"id": e.id, "ts": state.millis(e.at), "kind": e.kind, "by": e.actor_name, "role": e.actor_role,
+        "items": [{"id": e.id, "ts": millis(e.at), "kind": e.kind, "by": e.actor_name, "role": e.actor_role,
                    "text": audit.render(e, names.get(e.athlete_id) if e.athlete_id else None)} for e in rows[:limit]],
         "next": rows[limit - 1].id if len(rows) > limit else None,
     }

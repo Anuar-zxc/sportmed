@@ -17,6 +17,7 @@ ROLE_TITLES = {
 }
 CONSENT_TITLES = {
     "health": "Данные о здоровье", "coach": "Передача тренеру", "research": "Обезличенное использование",
+    "personal": "Персональные данные", "adult": "Есть 18 лет",
 }
 # Категория вместо названия рекомендации: администратору не нужны медицинские подробности
 RULE_TITLES = {
@@ -29,6 +30,8 @@ REPORT_TITLES = {
 }
 DECISION_TITLES = {"accepted": "Согласована рекомендация", "declined": "Отклонена рекомендация",
                    "cleared": "Отменено решение по рекомендации"}
+CLEARANCE_TITLES = {"ok": "допущен", "light": "снизить нагрузку", "rest": "отдых", "doctor": "к врачу",
+                    "cleared": "решение отменено"}
 
 
 @dataclass(frozen=True)
@@ -38,7 +41,7 @@ class Actor:
     role: str
 
 
-ATHLETE = Actor(None, "Спортсмен", "Чек-ин по ссылке")
+LINK = Actor(None, "Спортсмен", "Чек-ин по ссылке")
 OPERATOR = Actor(None, "Оператор сервера", "Командная строка")
 
 
@@ -98,13 +101,23 @@ EVENTS: dict[str, tuple[str, Render]] = {
     "team.imported": ("data", lambda m, a: f"Команда перенесена из браузера: {_athletes(m['athletes'])} · "
                                            f"{_n(m['days'], 'запись', 'записи', 'записей')}"),
     "consent": ("consent", lambda m, a: f"Согласие «{CONSENT_TITLES[m['kind']]}» — {a}: "
-                                        f"{'дано' if m['given'] else 'отозвано'}"),
+                                        f"{'дано' if m['given'] else 'отозвано'}"
+                                        + (f" (редакция {m['version']})" if m.get("version") else "")),
     "decision": ("decision", lambda m, a: f"{DECISION_TITLES[m['status']]} ({RULE_TITLES[m['rule']]})"
                                           + (f" · {a}" if m["rule"] != "team-food" else "")),
+    "clearance": ("decision", lambda m, a: f"Решение на {_day(m['day'])}: {a} — {CLEARANCE_TITLES[m['status']]}"),
+    "app.codes": ("access", lambda m, a: f"Выдан код для приложения: {a}" if m["n"] == 1
+                  else f"Выданы коды для приложения: {_athletes(m['n'])}"),
+    "app.connected": ("access", lambda m, a: f"Телефон подключён к приложению: {a} · {m['device']}"),
+    "app.disconnected": ("access", lambda m, a: f"Телефон отключён от приложения: {a}"),
+    "app.code": ("access", lambda m, a: "Создан код для своего телефона"),
+    "app.signin": ("role", lambda m, a: f"Вход в приложение · {m['device']}"),
+    "app.signout": ("role", lambda m, a: "Выход из приложения"),
     "links.issued": ("access", lambda m, a: f"Выдана ссылка на чек-ин: {a}" if m["n"] == 1
                      else f"Выданы ссылки на чек-ин: {_athletes(m['n'])}"),
     "links.rotated": ("access", lambda m, a: "Ключ ссылок на чек-ин сменён — старые ссылки отозваны"),
     "checkin": ("checkin", lambda m, a: f"Получен чек-ин: {a} · {_day(m['day'])}"),
+    "band": ("data", lambda m, a: f"Получены данные браслета: {a}"),
     "report": ("report", lambda m, a: f"Выгрузка: {REPORT_TITLES[m['type']]}"),
     "team.created": ("system", lambda m, a: "Команда создана"),
     "team.renamed": ("system", lambda m, a: f"Команда переименована: «{m['was']}» → «{m['name']}»"),

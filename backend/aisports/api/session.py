@@ -5,12 +5,15 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel, Field
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .. import accounts
+from .. import accounts, phones
 from ..access import CurrentUser, Db, MaybeUser, Svc, client_ip, close_session, open_session
-from ..models import User
+from ..errors import ApiError
+from ..models import Phone, User
 from ..security import PASSWORD_MAX
+from ..teamdata import millis
 
 router = APIRouter(tags=["Вход"])
 Password = Annotated[str, Field(max_length=PASSWORD_MAX)]
@@ -74,6 +77,30 @@ def change_password(
     accounts.set_password(db, svc, user, body.password)
     open_session(db, svc, user, response)
     accounts.log_everywhere(db, user, "password.changed")
+    db.commit()
+
+
+# ---------- свой телефон ----------
+@router.get("/session/phone")
+def read_own_phone(user: CurrentUser, db: Db) -> dict[str, Any]:
+    return phones.info(db.scalar(select(Phone).where(Phone.user_id == user.id)))
+
+
+@router.post("/session/phone", status_code=201)
+def issue_own_code(user: CurrentUser, db: Db, svc: Svc) -> dict[str, Any]:
+    """Код, чтобы войти в приложение со своего телефона. Создать его может только сам сотрудник."""
+    if not phones.teams_of(db, user.id):
+        raise ApiError(403, "forbidden", "Приложением пользуются врач и тренер")
+    code, expires = phones.issue_code(db, svc, user)
+    phones.log_staff(db, user, "app.code")
+    db.commit()
+    return {"code": code, "expires": millis(expires)}
+
+
+@router.delete("/session/phone", status_code=204)
+def disconnect_own_phone(user: CurrentUser, db: Db) -> None:
+    if phones.disconnect(db, user):
+        phones.log_staff(db, user, "app.signout")
     db.commit()
 
 

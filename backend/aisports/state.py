@@ -10,16 +10,12 @@ from typing import Any
 
 from sqlalchemy import select
 
-from . import records
+from . import clearances, records
 from .changes import DECISION_ROLES
 from .forecast import derive, trimmed
 from .models import Athlete, Consent, DayRecord, Decision
 from .services import Services
-from .teamdata import TeamData
-
-
-def millis(t: datetime) -> int:
-    return int(t.timestamp() * 1000)
+from .teamdata import TeamData, millis
 
 
 def view_name(roles: frozenset[str]) -> str:
@@ -27,15 +23,19 @@ def view_name(roles: frozenset[str]) -> str:
     return "+".join(sorted(roles))
 
 
-def build(svc: Services, data: TeamData, roles: frozenset[str], since: int, view: str) -> dict[str, Any]:
+def build(svc: Services, data: TeamData, roles: frozenset[str], since: int, view: str,
+          only: Athlete | None = None) -> dict[str, Any]:
+    """only — ответ для приложения спортсмена: та же форма, но в команде он один."""
     team = data.team
     # since > rev бывает после восстановления базы из копии
     full = view != view_name(roles) or not 0 < since <= team.rev
     after = 0 if full else since
-    athletes = data.athletes
+    athletes = {only.public_id: only} if only else data.athletes
     names = {a.id: public_id for public_id, a in athletes.items()}
 
     query = select(DayRecord).where(DayRecord.team_id == team.id)
+    if only:
+        query = query.where(DayRecord.athlete_id == only.id)
     query = query.where(DayRecord.payload.is_not(None)) if full else query.where(DayRecord.rev > after)
     days: dict[str, dict[str, Any]] = {}
     loaded: dict[int, dict[date, dict[str, Any]]] = defaultdict(dict)
@@ -57,10 +57,17 @@ def build(svc: Services, data: TeamData, roles: frozenset[str], since: int, view
         "records": days,
         "decisions": _decisions(data, roles, names),
     }
+    if roles & (clearances.ROLES | {records.ATHLETE}):
+        out["clearances"] = clearances.load(data, names, after)
     consents = _consents(data, names)
     if "admin" in roles:
-        out["consents"] = consents
-    if roles & records.STAFF_ROLES:
+        out["consents"] = {a: {k: c.given for k, c in kinds.items()} for a, kinds in consents.items()}
+        # Что спортсмен отметил сам в приложении и когда
+        out["ownConsents"] = own = {}
+        for a, kinds in consents.items():
+            if times := {k: millis(c.updated_at) for k, c in kinds.items() if c.by_athlete}:
+                own[a] = times
+    if roles & (records.STAFF_ROLES | {records.ATHLETE}):
         changed = [a for a in athletes.values() if a.rev > after]
         out["derived"] = _derived(svc, data, roles, changed, loaded if full else {}, consents)
     return out
@@ -75,18 +82,18 @@ def _decisions(data: TeamData, roles: frozenset[str], names: dict[int, str]) -> 
     return out
 
 
-def _consents(data: TeamData, names: dict[int, str]) -> dict[str, dict[str, bool]]:
-    out: dict[str, dict[str, bool]] = {}
+def _consents(data: TeamData, names: dict[int, str]) -> dict[str, dict[str, Consent]]:
+    out: dict[str, dict[str, Consent]] = {}
     rows = data.db.scalars(
         select(Consent).join(Athlete, Athlete.id == Consent.athlete_id).where(Athlete.team_id == data.team.id))
     for c in rows:
         if c.athlete_id in names:
-            out.setdefault(names[c.athlete_id], {})[c.kind] = c.given
+            out.setdefault(names[c.athlete_id], {})[c.kind] = c
     return out
 
 
 def _derived(svc: Services, data: TeamData, roles: frozenset[str], athletes: list[Athlete],
-             loaded: dict[int, dict[date, dict[str, Any]]], consents: dict[str, dict[str, bool]]) -> dict[str, Any]:
+             loaded: dict[int, dict[date, dict[str, Any]]], consents: dict[str, dict[str, Consent]]) -> dict[str, Any]:
     today = datetime.now(UTC).date()
 
     def compute(a: Athlete) -> dict[str, dict[str, Any]]:
@@ -109,6 +116,7 @@ def _derived(svc: Services, data: TeamData, roles: frozenset[str], athletes: lis
     for a in athletes:
         value = svc.derived.get(a.id, a.rev, today, lambda a=a: compute(a))
         # Обобщённый статус уходит тренеру только с согласия спортсмена (матрица доступа)
-        summary = bool(roles & {"doctor", "psych"}) or consents.get(a.public_id, {}).get("coach", False)
+        shared = consents.get(a.public_id, {}).get("coach")
+        summary = bool(roles & {"doctor", "psych"}) or ("coach" in roles and shared is not None and shared.given)
         out[a.public_id] = {d: v for d, day in value.items() if (v := shown(day, summary))}
     return out
