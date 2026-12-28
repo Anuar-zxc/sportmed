@@ -1,0 +1,46 @@
+[project]
+name = "aisports-api"
+version = "0.1.0"
+description = "Сервер AI Sports: учётные записи, данные команд, приём чек-инов"
+requires-python = ">=3.12"
+dependencies = [
+  "alembic>=1.20",
+  "argon2-cffi>=25.1",
+  "cryptography>=51",
+  "fastapi>=0.168",
+  "psycopg[binary]>=3.3",
+  "pydantic>=2.14",
+  "sqlalchemy>=2.1",
+  "uvicorn>=0.58",
+]
+
+[dependency-groups]
+dev = [
+  "httpx2>=2.18",
+  "pyright>=1.1.414",
+  "pytest>=9.2",
+  "ruff>=0.17",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "S", "SIM", "RUF"]
+# RUF001–003 ругаются на кириллицу в строках и комментариях, B008 — на Depends(...) в сигнатурах FastAPI
+ignore = ["RUF001", "RUF002", "RUF003", "B008"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S101", "S105", "S106", "S603", "S607"]
+
+[tool.pyright]
+include = ["aisports", "migrations"]
+typeCheckingMode = "standard"

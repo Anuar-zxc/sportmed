@@ -211,6 +211,7 @@
     predictInjury: predictInjury,
     predictReadiness: predictReadiness,
     describeInjury: describeInjury,
+    READINESS_GROUPS: R_GROUPS.map(function (g) { return g[0]; }),
     rawPredict: rawPredict,
     calibrate: calibrate,
     sigmoid: sigmoid,

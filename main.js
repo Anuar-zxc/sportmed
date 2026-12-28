@@ -349,7 +349,15 @@
   }
   document.querySelectorAll('[data-print]').forEach(function (b) { b.addEventListener('click', function () { window.print(); }); });
 
-  /* ---------- Cookie consent ---------- */
+  /* ---------- Cookie consent ----------
+     На сайте с сервером (asp-config.js) статистики нет: спрашивать не о чем, баннер сам не появляется */
+  var noStats = false;
+  function withConfig(run) {
+    if (window.ASP_CONFIG) { run(); return; }
+    var s = document.createElement('script');
+    s.src = '/asp-config.js'; s.onload = s.onerror = run;
+    document.head.appendChild(s);
+  }
   function readConsent() {
     var raw = store.get(CONFIG.consentKey);
     if (!raw) return null;
@@ -368,6 +376,7 @@
     document.head.appendChild(s);
   }
   function saveConsent(analytics) {
+    if (noStats) return;
     var had = !!document.querySelector('script[data-asp-analytics]');
     store.set(CONFIG.consentKey, JSON.stringify({ v: CONFIG.consentVersion, necessary: true, analytics: !!analytics, ts: Date.now() }));
     if (analytics) loadAnalytics();
@@ -381,8 +390,11 @@
     el.setAttribute('aria-modal', 'false');
     el.setAttribute('aria-labelledby', 'cookie-title');
     el.setAttribute('aria-describedby', 'cookie-desc');
-    el.innerHTML =
-      '<h2 id="cookie-title">' + svg('cookie') + 'Мы бережём ваши данные</h2>' +
+    var title = '<h2 id="cookie-title">' + svg('cookie') + 'Мы бережём ваши данные</h2>';
+    el.innerHTML = noStats ? title +
+      '<p id="cookie-desc">Только необходимое хранилище браузера: ваши настройки и вход в кабинет. Статистики посещений и рекламы на этом сайте нет. <a href="/cookies">Подробнее</a>.</p>' +
+      '<div class="cookie-actions"><button type="button" class="btn btn-primary btn-sm" data-act="necessary">Понятно</button></div>'
+      : title +
       '<p id="cookie-desc">Только необходимое хранилище браузера — для ваших настроек. С вашего согласия добавим обезличенную статистику посещений, без cookie и трекеров. <a href="/cookies">Подробнее</a>.</p>' +
       '<div class="cookie-prefs" id="cookie-prefs">' +
         '<div class="pref"><div><b>Необходимые</b><span>Работа сайта, ваш выбор и настройки кабинета. Всегда включены.</span></div><span class="switch"><input type="checkbox" checked disabled aria-label="Необходимые — всегда включены"><span class="track"></span></span></div>' +
@@ -414,19 +426,25 @@
   function show(expand) {
     if (!banner) banner = buildBanner();
     var c = readConsent();
-    var box = banner.querySelector('#cookie-analytics');
-    box.checked = !!(c && c.analytics);
-    banner.classList.toggle('expanded', !!expand);
+    var box = banner.querySelector('#cookie-analytics') || banner.querySelector('button');
     var cust = banner.querySelector('[data-act="customize"]');
-    cust.setAttribute('aria-expanded', String(!!expand));
-    cust.textContent = expand ? 'Сохранить выбор' : 'Настроить';
+    if (cust) {
+      box.checked = !!(c && c.analytics);
+      banner.classList.toggle('expanded', !!expand);
+      cust.setAttribute('aria-expanded', String(!!expand));
+      cust.textContent = expand ? 'Сохранить выбор' : 'Настроить';
+    }
     window.requestAnimationFrame(function () { banner.classList.add('show'); });
     if (expand) setTimeout(function () { box.focus(); }, 60);
   }
   function hide() { if (banner) banner.classList.remove('show'); }
-  var existing = readConsent();
-  if (existing) { if (existing.analytics) loadAnalytics(); }
-  else setTimeout(function () { show(false); }, 1100);
+  withConfig(function () {
+    noStats = !!(window.ASP_CONFIG && window.ASP_CONFIG.api);
+    var existing = readConsent();
+    if (noStats) return;
+    if (existing) { if (existing.analytics) loadAnalytics(); }
+    else setTimeout(function () { show(false); }, 1100);
+  });
   document.addEventListener('click', function (e) {
     if (e.target.closest('[data-cookie-settings]')) show(true);
     if (e.target.closest('[data-cookie-reset]')) { store.remove(CONFIG.consentKey); show(true); }
@@ -439,8 +457,10 @@
   'use strict';
   var els = document.querySelectorAll('[data-live]');
   if (!els.length || (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches)) return;
-  var base = { hr: 61, hrv: 64, spo2: 98, temp: 36.4 };
+  var base = { hr: 61, hrv: 64, spo2: 98, temp: 36.4 }, seen = true;
+  if ('IntersectionObserver' in window) new IntersectionObserver(function (en) { seen = en[en.length - 1].isIntersecting; }).observe(els[0]);
   function tick() {
+    if (!seen || document.hidden) return;   // за экраном и в фоновой вкладке не работаем
     els.forEach(function (el) {
       var k = el.getAttribute('data-live');
       if (k === 'hr') el.textContent = String(base.hr + Math.round((Math.random() - 0.5) * 4));

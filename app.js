@@ -1,7 +1,8 @@
-/* AI Sports Precision Medicine — демо-кабинет
-   Одностраничное приложение без фреймворков. Данные вымышленные (data.js).
-   Действия пользователя (добавленные спортсмены, чек-ины, решения по рекомендациям, настройки)
-   хранятся только в localStorage этого браузера и никуда не отправляются. */
+/* AI Sports Precision Medicine — кабинет
+   Одностраничное приложение без фреймворков. Демо-данные вымышленные (data.js).
+   Без сервера всё, что делает пользователь, хранится только в localStorage этого браузера и никуда
+   не отправляется. Если в asp-config.js указан адрес API, данные команды живут на сервере:
+   обмен — asp-server.js, вход и управление командой — app-server.js. */
 (function () {
   'use strict';
 
@@ -10,13 +11,17 @@
   var PSTORE = 'asp_pilot_v1';
   var EMAIL = 'ulasanuar@gmail.com';
   var view = document.getElementById('view');
+  var SERVER = !!(window.ASP_CONFIG && window.ASP_CONFIG.api), SRV = null;     // SRV — экраны app-server.js
+  function where(local, server) { return SERVER ? server : local; }
+  // Без этих файлов кабинет не знает, где хранятся данные: работать наугад нельзя (см. запуск в конце файла)
+  var BROKEN = !window.ASP_CONFIG || (SERVER && !(window.ASPServer && window.ASPServerUI));
 
   /* ======================= State ======================= */
   function defaults() {
     return {
       theme: 'light', ui: 2, compact: false, role: 'doctor', offset: 0, profile: null,
       custom: [], checkins: {}, decisions: {}, read: [],
-      staff: null, consents: {}, audit: [], auditFilter: 'all', consentAthlete: 'a03', ws: 'demo',
+      staff: null, consents: {}, audit: [], auditFilter: 'all', consentAthlete: 'a03', ws: 'demo', team: null,
       cols: { readiness: true, recovery: true, risk: true, sleep: true, hrv: false, status: true },
       sort: { key: 'risk', dir: 'desc' }, filter: 'all', range: 7,
       medSource: 'all', medAthlete: 'a03', twinAthlete: 'a03', recFilter: 'all', riskAthlete: 'a03'
@@ -36,7 +41,7 @@
   function save() { try { localStorage.setItem(STORE, JSON.stringify(state)); } catch (e) { /* ignore */ } }
   save();
 
-  /* ----- Рабочее пространство «Моя команда» (режим пилота): данные только на этом устройстве ----- */
+  /* ----- Рабочее пространство «Моя команда» (режим пилота): данные на этом устройстве или на сервере ----- */
   function loadPilot() {
     try {
       var p = JSON.parse(localStorage.getItem(PSTORE) || 'null');
@@ -44,13 +49,37 @@
     } catch (e) { /* ignore */ }
     return null;
   }
-  var pilot = loadPilot();
+  var pilot = SERVER ? null : loadPilot();
   function savePilot() {
     if (!pilot) return;
+    if (SERVER) { SRV.sync.save(); return; }
     try { localStorage.setItem(PSTORE, JSON.stringify(pilot)); }
     catch (e) { toast('Хранилище браузера переполнено — сделайте резервную копию и очистите старые записи'); }
   }
+  /* Кабинет часто открыт в нескольких вкладках: каждый ответ спортсмена по ссылке — новая вкладка.
+     Перечитываем данные, записанные другой вкладкой, иначе следующее сохранение затрёт их старой копией. */
+  function syncFromStorage(key) {
+    if (key === PSTORE) {
+      if (SERVER) return;                                 // команда на сервере: изменения других вкладок приходят оттуда
+      var raw = null; try { raw = localStorage.getItem(PSTORE); } catch (e) { return; }
+      if (raw === (pilot ? JSON.stringify(pilot) : null)) return;
+      pilot = loadPilot();
+      if (!pilot && state.ws === 'pilot') state.ws = 'demo';
+    } else if (key === STORE) {
+      var mine = { ws: state.ws, role: state.role, offset: state.offset };
+      state = Object.assign(load(), mine);
+    } else return;
+    if (gate) { applyTheme(); return; }                   // открыт экран входа: страница за ним нарисуется после него
+    rebuild();
+    var busy = document.getElementById('modal-root') || document.getElementById('drawer-root') || /^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName || '');
+    if (busy) updateShell(); else { applyTheme(); render(); }
+  }
   function isPilot() { return state.ws === 'pilot' && !!pilot; }
+  function onServer() { return SERVER && isPilot(); }
+  /* Поле записи, которое сервер не показывает этому сотруднику */
+  function hiddenField(k) { return onServer() && SRV.hidden(k); }
+  /* Решения по рекомендациям: у команды на сервере — общие, иначе — этого браузера */
+  function decisions() { return onServer() ? pilot.decisions : state.decisions; }
   function pilotRec(id, iso) {
     pilot.records[id] = pilot.records[id] || {};
     return (pilot.records[id][iso] = pilot.records[id][iso] || {});
@@ -84,6 +113,7 @@
     var base = ROLES[k] || ROLES.doctor;
     var pn = state.profile && state.profile.role === k ? String(state.profile.name || '').trim().slice(0, 60) : '';
     if (!isPilot()) return pn ? { name: pn, initials: initialsOf(pn), title: base.title } : base;
+    if (SERVER) return { name: SRV.sync.user.name, initials: initialsOf(SRV.sync.user.name), title: base.title };
     var nm = String((pilot.staff || {})[k] || pn || '').trim().slice(0, 60);
     return { name: nm || base.title, initials: nm ? initialsOf(nm) : initialsOf(base.title), title: base.title, unnamed: !nm };
   }
@@ -91,6 +121,7 @@
     var r = state.role;
     if (what === 'labs') return r === 'doctor';
     if (what === 'psych') return r === 'psych';
+    if (what === 'note') return r === 'psych' || (r === 'doctor' && onServer());      /* в заметке пишут и о боли — врачу она нужна */
     if (what === 'medical-decision') return r === 'doctor';
     if (what === 'admin') return r === 'admin';
     if (what === 'risk') return r === 'doctor' || r === 'coach';      /* риск травмы, нагрузка, ACWR — зона врача и тренера */
@@ -145,19 +176,39 @@
   };
   function statusBadge(st) { var s = STATUS[st] || STATUS.nodata; return '<span class="badge ' + s[0] + '">' + s[1] + '</span>'; }
   function byId(id) { return model.athletes.filter(function (a) { return a.id === id; })[0]; }
-  function snapOf(a) { return D.snapshot(a, state.offset); }
+  /* Срез глазами текущей роли: тренер не видит анализы, психолог — риск травмы и медицинские сигналы */
+  var SIGNAL_LAB = /воспален|витамин/i, SIGNAL_MED = /травм|перегруз|воспален|витамин|вариабельн|пульс/i;
+  function snapOf(a) {
+    var s = D.snapshot(a, state.offset), r = state.role;
+    if (r !== 'coach' && r !== 'psych') return s;
+    s.flags = flagsForRole(s.flags);
+    if (s.signal && (r === 'psych' ? SIGNAL_MED : SIGNAL_LAB).test(s.signal)) s.signal = s.flags.length ? 'Отклонения от личной нормы' : null;
+    if (r === 'psych') { s.risk = s.rr = s.inj = s.injX = s.acwr = null; }
+    return s;
+  }
   function allSnaps() { return model.athletes.map(function (a) { return { a: a, s: snapOf(a) }; }); }
   function asOfDate() { var d = new Date(model.today); d.setDate(d.getDate() - state.offset); return d; }
   function dateLabel() { return state.offset === 0 ? 'Сегодня, ' + dDay(asOfDate()) : state.offset === 1 ? 'Вчера, ' + dDay(asOfDate()) : dDay(asOfDate()) + ' ' + asOfDate().getFullYear(); }
   function plural(n, one, few, many) { var m10 = n % 10, m100 = n % 100; if (m10 === 1 && m100 !== 11) return one; if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return few; return many; }
 
+  /* Срез команды нужен странице, меню и уведомлениям — за одну отрисовку считаем его один раз */
+  var teamCache = null;
   function team() {
+    var c = teamCache;
+    if (c && c.model === model && c.offset === state.offset && c.role === state.role) return c.t;
+    var t = buildTeam();
+    teamCache = { model: model, offset: state.offset, role: state.role, t: t };
+    return t;
+  }
+  function buildTeam() {
+    var seriesMemo = {};
     var list = allSnaps();
     var valid = list.filter(function (x) { return x.s.status !== 'nodata'; });
     function avg(k) { var vals = valid.map(function (x) { return x.s[k]; }).filter(function (v) { return v != null; }); return vals.length ? Math.round(D.mean(vals)) : null; }
-    function avgPrev(k) { return Math.round(D.mean(valid.map(function (x) { return x.s[k]; }).filter(function (v) { return v != null; }))); }
+    var avgPrev = avg;
     var series = function (k, days) {
-      var out = [];
+      if (seriesMemo[k + days]) return seriesMemo[k + days];
+      var out = seriesMemo[k + days] = [];
       for (var i = days - 1; i >= 0; i--) {
         var off = state.offset + i;
         var vals = model.athletes.map(function (a) { return D.snapshot(a, off)[k]; }).filter(function (v) { return v != null && v === v; });
@@ -210,25 +261,31 @@
       }
     });
     var loadAvg = D.mean(t.list.filter(function (x) { return x.s.acwr; }).map(function (x) { return x.s.acwr; }));
-    recs.push({ id: 'team-food', a: null, cat: 'Питание', ic: 'food', tone: 'm', owner: 'any', prio: 'Плановый', title: 'Обновить план питания', text: 'адаптировать питание к предстоящему тренировочному микроциклу' + (loadAvg > 1.02 ? ' (средняя нагрузка команды +' + Math.round((loadAvg - 1) * 100) + '%).' : '.'), why: ['Микроцикл', 'Средний ACWR ' + num(loadAvg, 2)] });
-    recs.forEach(function (r) { var d = state.decisions[r.id]; r.status = d ? d.status : 'pending'; r.decision = d || null; });
+    recs.push({ id: isPilot() && !onServer() ? 'team-food-p' : 'team-food', a: null, cat: 'Питание', ic: 'food', tone: 'm', owner: 'any', prio: 'Плановый', title: 'Обновить план питания', text: 'адаптировать питание к предстоящему тренировочному микроциклу' + (loadAvg > 1.02 ? ' (средняя нагрузка команды +' + Math.round((loadAvg - 1) * 100) + '%).' : '.'), why: ['Микроцикл', 'Средний ACWR ' + num(loadAvg, 2)] });
+    // решение действует неделю: если сигнал держится дольше или вернулся, рекомендация снова ждёт специалиста
+    recs.forEach(function (r) { var d = decisions()[r.id]; if (d && Date.now() - d.ts > 7 * 864e5) d = null; r.status = d ? d.status : 'pending'; r.decision = d || null; });
     return recs.filter(recForRole);
   }
   function pendingCount() { return buildRecs().filter(function (r) { return r.status === 'pending'; }).length; }
 
   function buildNotes() {
-    var t = team(), notes = [];
-    t.attention.concat(t.recovering.filter(function (x) { return x.s.signal; })).forEach(function (x, i) {
-      notes.push({ id: 'n-' + x.a.id + '-' + state.offset, kind: 'warn', title: x.a.short, text: (x.s.signal || 'Отклонения от личной нормы') + ' · требует внимания врача', time: '07:' + (10 + i * 7), go: function () { openAthlete(x.a.id); } });
+    var t = team(), notes = [], med = state.role !== 'admin';   // администратор не видит данные о здоровье
+    // время показываем только в демо: в «Моей команде» его неоткуда взять, а выдумывать нельзя
+    function at(min) { return isPilot() ? '' : ('0' + Math.floor(min / 60)).slice(-2) + ':' + ('0' + min % 60).slice(-2); }
+    if (med) t.attention.concat(t.recovering.filter(function (x) { return x.s.signal; })).forEach(function (x, i) {
+      notes.push({ id: 'n-' + x.a.id + '-' + state.offset, kind: 'warn', title: x.a.short, text: (x.s.signal || 'Отклонения от личной нормы') + ' · требует внимания врача', time: at(430 + i * 7), go: function () { openAthlete(x.a.id); } });
     });
-    t.nodata.forEach(function (x) { notes.push({ id: 'n-nd-' + x.a.id, kind: 'warn', title: (x.s.status === 'nocheckin' ? 'Нет чек-ина: ' : 'Нет данных: ') + x.a.short, text: x.a.pilot ? 'Сегодня нет записей — напомните заполнить чек-ин' : (x.a.custom ? 'Новый профиль — подключите устройство' : 'Браслет не синхронизировался более 48 часов'), time: '06:55', go: function () { openAthlete(x.a.id); } }); });
-    if (model.athletes[0] && model.athletes[0].labDate) notes.push({ id: 'n-labs', kind: 'info', title: 'Загружены результаты анализов', text: 'Лабораторная панель от ' + dDay(model.athletes[0].labDate) + ' · 23 спортсмена', time: 'вчера', go: function () { go('medical'); } });
+    if (med) t.nodata.forEach(function (x) { notes.push({ id: 'n-nd-' + x.a.id, kind: 'warn', title: (x.s.status === 'nocheckin' ? 'Нет чек-ина: ' : 'Нет данных: ') + x.a.short, text: x.a.pilot ? 'Сегодня нет записей — напомните заполнить чек-ин' : (x.a.custom ? 'Новый профиль — подключите устройство' : 'Браслет не синхронизировался более 48 часов'), time: at(415), go: function () { openAthlete(x.a.id); } }); });
+    if (pageAllowed('medical') && model.athletes[0] && model.athletes[0].labDate) notes.push({ id: 'n-labs', kind: 'info', title: 'Загружены результаты анализов', text: 'Лабораторная панель от ' + dDay(model.athletes[0].labDate) + ' · 23 спортсмена', time: 'вчера', go: function () { go('medical'); } });
     var noCheck = isPilot()
-      ? model.athletes.filter(function (a) { var dd = a.days[a.days.length - 1]; return !dd || !dd.well; }).length
+      ? model.athletes.filter(function (a) { var dd = a.days[a.days.length - 1]; return !dd || !(dd.well || dd.ci); }).length
       : model.athletes.filter(function (a) { return !(state.checkins[a.id] || []).length; }).length;
-    notes.push({ id: 'n-check', kind: 'info', title: 'Утренний чек-ин', text: 'Не заполнили ' + noCheck + ' ' + plural(noCheck, 'спортсмен', 'спортсмена', 'спортсменов'), time: '08:00', go: function () { go('twin'); } });
-    notes.push({ id: 'n-report', kind: 'ok', title: 'Еженедельный отчёт готов', text: 'Состояние команды — CSV для Excel', time: 'пн', go: function () { go('reports'); } });
-    if (isPilot() && pilotRecordCount() > 0 && (!pilot.lastBackup || Date.now() - pilot.lastBackup > 7 * 864e5)) {
+    if ((med || onServer()) && noCheck) notes.push({ id: 'n-check', kind: 'info', title: 'Утренний чек-ин', text: 'Не заполнили ' + noCheck + ' ' + plural(noCheck, 'спортсмен', 'спортсмена', 'спортсменов'), time: at(480), go: function () { go(med ? 'twin' : 'admin'); } });
+    if (!med && onServer()) model.athletes.filter(function (a) { return SRV.consentState(a.id) === 'withdrawn'; }).forEach(function (a) {
+      notes.unshift({ id: 'n-consent-' + a.id, kind: 'warn', title: 'Согласие отозвано: ' + a.short, text: 'Спортсмен отозвал его в приложении — удалите его данные', time: '', go: function () { state.consentAthlete = a.id; save(); go('admin'); render(); } });
+    });
+    if (med && !isPilot()) notes.push({ id: 'n-report', kind: 'ok', title: 'Еженедельный отчёт готов', text: 'Состояние команды — CSV для Excel', time: 'пн', go: function () { go('reports'); } });
+    if (!SERVER && isPilot() && pilotRecordCount() > 0 && (!pilot.lastBackup || Date.now() - pilot.lastBackup > 7 * 864e5)) {
       notes.unshift({ id: 'n-backup-' + new Date().toISOString().slice(0, 10), kind: 'warn', title: 'Пора сделать резервную копию', text: pilot.lastBackup ? 'Последняя копия — больше недели назад' : 'Копии ещё не было: при очистке браузера данные пропадут', time: 'сейчас', go: function () { backupModal(); } });
     }
     notes.forEach(function (n) { n.unread = state.read.indexOf(n.id) < 0; });
@@ -262,12 +319,13 @@
     var paths = '', ends = [];
     o.series.forEach(function (s, si) {
       var dpath = '', started = false;
-      s.values.forEach(function (v, i) { if (v == null) { started = false; return; } dpath += (started ? 'L' : 'M') + x(i).toFixed(1) + ' ' + y(v).toFixed(1); started = true; });
+      // h0 — точка: одиночный день между пропусками тоже должен быть виден
+      s.values.forEach(function (v, i) { if (v == null) { started = false; return; } dpath += (started ? 'L' : 'M') + x(i).toFixed(1) + ' ' + y(v).toFixed(1) + (started ? '' : 'h0'); started = true; });
       if (s.area && dpath) {
-        var first = s.values.findIndex(function (v) { return v != null; });
-        var lastI2 = s.values.length - 1;
-        while (lastI2 > 0 && s.values[lastI2] == null) lastI2--;
-        paths += '<path d="' + dpath + 'L' + x(lastI2) + ' ' + (H - pb) + 'L' + x(first) + ' ' + (H - pb) + 'Z" style="fill:' + s.color + ';opacity:.07"/>';
+        // у каждого отрезка между пропусками своя заливка
+        paths += '<path d="' + dpath.split('M').slice(1).map(function (seg) {
+          return 'M' + seg + 'L' + seg.split('L').pop().split(' ')[0] + ' ' + (H - pb) + 'L' + seg.split(' ')[0] + ' ' + (H - pb) + 'Z';
+        }).join('') + '" style="fill:' + s.color + ';opacity:.07"/>';
       }
       paths += '<path d="' + dpath + '" fill="none" style="stroke:' + s.color + '" stroke-width="' + (s.width || 2.2) + '" stroke-linecap="round" stroke-linejoin="round"' + (s.dash ? ' stroke-dasharray="5 5"' : '') + '/>';
       if (!s.dash) {
@@ -457,13 +515,16 @@
   });
   window.addEventListener('resize', closePopover);
 
-  function toast(msg) {
+  function closeAll() { closePopover(); closeModal(); closeDrawer(true); }
+  function overlayOpen() { return !!(pop || document.getElementById('modal-root') || document.getElementById('drawer-root')); }
+
+  function toast(msg, ic) {
     var box = document.getElementById('toasts');
     var t = document.createElement('div');
     t.className = 'toast';
-    t.innerHTML = icon('check', 'icon-sm') + '<span>' + esc(msg) + '</span>';
+    t.innerHTML = icon(ic || 'check', 'icon-sm') + '<span>' + esc(msg) + '</span>';
     box.appendChild(t);
-    setTimeout(function () { t.remove(); }, 3200);
+    setTimeout(function () { t.remove(); }, ic === 'alert' ? 7000 : 3200);
   }
 
   /* ======================= Shell ======================= */
@@ -489,20 +550,22 @@
     if (t === 'system') t = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
     document.documentElement.setAttribute('data-theme', t);
     var meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute('content', t === 'light' ? '#fbf8f3' : '#12100d');
+    if (meta) meta.setAttribute('content', t === 'light' ? '#f4f3f1' : '#0e0f12');
     var ti = document.getElementById('theme-icon');
     if (ti) ti.setAttribute('href', t === 'light' ? '#i-moon' : '#i-sun');
     if (state.compact) document.documentElement.setAttribute('data-density', 'compact'); else document.documentElement.removeAttribute('data-density');
   }
+  function paintTeam() {
+    var tcN = document.getElementById('tc-name'), tcS = document.getElementById('tc-sub');
+    if (!tcN) return;
+    tcN.textContent = wsLabel();
+    tcS.textContent = isPilot()
+      ? pilot.athletes.length + ' ' + plural(pilot.athletes.length, 'спортсмен', 'спортсмена', 'спортсменов') + ' · ' + (SERVER ? SRV.statusText() : num(pilotRecordCount()) + ' ' + plural(pilotRecordCount(), 'запись', 'записи', 'записей'))
+      : '24 спортсмена · вымышленные данные';
+  }
   function updateShell() {
     var r = who(state.role);
-    var tcN = document.getElementById('tc-name'), tcS = document.getElementById('tc-sub');
-    if (tcN) {
-      tcN.textContent = wsLabel();
-      tcS.textContent = isPilot()
-        ? pilot.athletes.length + ' ' + plural(pilot.athletes.length, 'спортсмен', 'спортсмена', 'спортсменов') + ' · ' + num(pilotRecordCount()) + ' ' + plural(pilotRecordCount(), 'запись', 'записи', 'записей')
-        : '24 спортсмена · вымышленные данные';
-    }
+    paintTeam();
     document.getElementById('me-initials').textContent = r.initials;
     document.getElementById('me-name').textContent = r.name;
     document.getElementById('me-role').textContent = r.title;
@@ -530,38 +593,69 @@
       (actions ? '<div class="page-actions">' + actions + '</div>' : '') + '</div>';
   }
   function footerStrip() {
-    return '<div class="footer-strip"><span>' + icon('shield', 'icon-sm') + (isPilot() ? 'Режим пилота · данные команды только на этом устройстве' : 'Защищённая среда · демонстрационные данные') + '</span><span>AI помогает. Решение принимает специалист.</span>' + (isPilot() ? '<button class="linklike" type="button" data-action="pilot-backup" style="color:var(--text-2)">Резервная копия ' + '</button>' : '<a href="#/about">Стратегия платформы ' + icon('arrow', 'icon-sm') + '</a>') + '</div>';
+    return '<div class="footer-strip"><span>' + icon('shield', 'icon-sm') + (isPilot() ? where('Режим пилота · данные команды только на этом устройстве', 'Данные команды на сервере · каждый видит только своё') : 'Защищённая среда · демонстрационные данные') + '</span><span>AI помогает. Решение принимает специалист.</span>' + (isPilot() && !SERVER ? '<button class="linklike" type="button" data-action="pilot-backup" style="color:var(--text-2)">Резервная копия ' + '</button>' : '<a href="#/about">Стратегия платформы ' + icon('arrow', 'icon-sm') + '</a>') + '</div>';
   }
 
-  function render() {
+  /* Сервер прислал новые данные: страница обновляется на месте. Справочные разделы и связь с браслетом не трогаем */
+  var STILL = { help: 1, about: 1, models: 1, band: 1 };
+  function refresh() { rebuild(); if (STILL[current.page]) updateShell(); else render(true); }
+  /* Прокрутка таблиц и фокус до обновления на месте; возвращает функцию, которая всё это восстановит */
+  function keepPlace() {
+    var f = document.activeElement, inside = f !== view && view.contains(f), lefts = [];
+    function mark(el) { return Array.prototype.map.call(el.attributes, function (a) { return /^(id|href|name|value|data-)/.test(a.name) ? a.name + '=' + a.value : ''; }).join('|'); }
+    function twins() { return Array.prototype.filter.call(view.querySelectorAll(f.tagName), function (el) { return mark(el) === key; }); }
+    var key = inside && mark(f), nth = inside ? twins().indexOf(f) : -1;
+    view.querySelectorAll('.table-wrap').forEach(function (w) { lefts.push(w.scrollLeft); });
+    return function () {
+      view.querySelectorAll('.table-wrap').forEach(function (w, i) { if (lefts[i]) w.scrollLeft = lefts[i]; });
+      var el = inside && twins()[nth];
+      if (el) el.focus({ preventScroll: true });
+    };
+  }
+  var ROSTER_PAGES = { overview: 1, athletes: 1, twin: 1, medical: 1, band: 1, analytics: 1, recommendations: 1, reports: 1 };
+
+  function render(quiet) {
+    var restore = quiet === true ? keepPlace() : null;
     var h = location.hash.replace(/^#\/?/, '');
     var parts = h.split('/');
     var page = PAGES[parts[0]] ? parts[0] : homePage();
     if (!pageAllowed(page) && page !== 'admin') { location.replace('#/' + homePage()); page = homePage(); }
-    var arg = parts[1] ? decodeURIComponent(parts[1]) : null;
+    var arg = null;
+    try { arg = parts[1] ? decodeURIComponent(parts[1]) : null; } catch (e) { /* битая ссылка — открываем раздел без спортсмена */ }
+    if (page !== 'band' && bandUnsub) { bandUnsub(); bandUnsub = null; }
     current = { page: page, arg: arg };
     if (page === 'twin' && arg && byId(arg)) state.twinAthlete = arg;
     if (page === 'medical' && arg && byId(arg)) state.medAthlete = arg;
     CHARTS = {};
-    var html = '';
+    var html = '', empty = onServer() && !pilot.athletes.length && ROSTER_PAGES[page];
     try {
-      html = RENDER[page]();
+      html = empty ? SRV.setupHtml() : !model.athletes.length && NEEDS_ATHLETE[page] ? emptyTeamHtml(page) : RENDER[page]();
     } catch (err) {
       if (window.console) console.error('render ' + page + ':', err);
       html = '<div class="panel panel-body"><b>Не удалось отобразить раздел.</b><p class="muted">' + (isPilot() ? 'Обновите страницу. Если не помогло — напишите нам: ' + EMAIL + '. Ваши данные не пострадали.' : 'Попробуйте сбросить демо-данные в настройках.') + '</p></div>';
       if (window.console) console.error(err);
     }
+    if (restore) view.setAttribute('aria-live', 'off');        // иначе экранный диктор перечитает всю страницу
     view.innerHTML = html;
     mountCharts(view);
-    if (MOUNT[page]) MOUNT[page]();
-    animateNumbers(view);
+    if (empty) SRV.mountSetup(); else if (MOUNT[page]) MOUNT[page]();
+    if (!restore) animateNumbers(view);
     mountLive(view);
     a11yScrollRegions(view);
-    view.classList.remove('enter'); void view.offsetWidth; view.classList.add('enter');
+    view.classList.remove('enter');
+    if (restore) { restore(); updateShell(); setTimeout(function () { view.setAttribute('aria-live', 'polite'); }, 100); return; }
+    void view.offsetWidth; view.classList.add('enter');
     updateShell();
     document.body.classList.remove('side-open');
     var st = document.querySelector('.side-toggle');
     if (st) st.setAttribute('aria-expanded', 'false');
+  }
+
+  /* Из состава удалили всех: разделам про одного спортсмена показывать нечего */
+  var NEEDS_ATHLETE = { twin: 1, medical: 1, analytics: 1 };
+  function emptyTeamHtml(page) {
+    return pageHead(page) + '<section class="panel panel-body"><div class="empty">' + icon('users') + 'В составе пока нет спортсменов</div>' +
+      '<button class="btn btn-primary" type="button" data-action="add-athlete" style="margin:0 auto;display:flex">' + icon('plus', 'icon-sm') + 'Добавить спортсмена</button></section>' + footerStrip();
   }
 
   /* Прокручиваемые таблицы доступны с клавиатуры (WCAG 2.1.1): фокус и имя региона по подписи таблицы */
@@ -685,7 +779,7 @@
     if (!compact) {
       html += '<div><b style="font-size:13.5px;display:block;margin-bottom:8px">Что влияет на прогноз готовности</b>' +
         signedBars(fc.groups.slice().sort(function (p, q) { return Math.abs(q.v) - Math.abs(p.v); }), function (v) { return (v >= 0 ? '+' : '−') + num(Math.abs(v), 1); }) +
-        '<p class="muted" style="margin:6px 0 0;font-size:12.5px">Вклад в баллах шкалы 0–10 относительно среднего игрока в обучающих данных.' + (s.userCheckin ? ' Учтён ваш чек-ин за этот день.' : '') + '</p></div>';
+        '<p class="muted" style="margin:6px 0 0;font-size:12.5px">Вклад в баллах шкалы 0–10 относительно среднего игрока в обучающих данных.' + (hiddenField('mood') ? ' Ответы о стрессе и настроении тоже учтены — их видит психолог.' : hiddenField('srpe') ? ' Нагрузка тоже учтена — её видят врач и тренер.' : '') + (s.userCheckin ? ' Учтён ваш чек-ин за этот день.' : '') + '</p></div>';
     }
     return html;
   }
@@ -725,8 +819,10 @@
     if (!root || !ML) return;
     var a = byId(root.getAttribute('data-id'));
     var L = root.querySelector('#pl-load'), H = root.querySelector('#pl-hi'), R = root.querySelector('#pl-rest'), out = root.querySelector('#pl-out');
-    var base = plannerRisk(a, 100, 100, false);
+    var base = plannerRisk(a, 100, 100, false), was = onServer() && ui.plan && ui.plan.id === a.id ? ui.plan : null;
+    if (was) { L.value = was.load; H.value = was.hi; R.checked = was.rest; }      // данные обновились с сервера — сценарий остаётся
     function upd() {
+      ui.plan = { id: a.id, load: L.value, hi: H.value, rest: R.checked };
       root.querySelector('#pl-load-o').textContent = L.value + '% обычного дня';
       root.querySelector('#pl-hi-o').textContent = H.value + '% обычной';
       L.setAttribute('aria-valuetext', L.value + '%'); H.setAttribute('aria-valuetext', H.value + '%');
@@ -895,8 +991,10 @@
   function toNum(v) { if (v == null) return NaN; v = String(v).trim().replace(',', '.'); if (v === '') return NaN; var x = Number(v); return isFinite(x) ? x : NaN; }
   function toDate(v) {
     v = String(v || '').trim(); var m;
-    if ((m = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(v))) return Date.UTC(+m[1], +m[2] - 1, +m[3]);
-    if ((m = /^(\d{1,2})[.\/](\d{1,2})[.\/](\d{4})/.exec(v))) return Date.UTC(+m[3], +m[2] - 1, +m[1]);
+    // 31.02 и месяц 13 — ошибка в файле, а не «2 марта»
+    function utc(y, mo, d) { var t = Date.UTC(y, mo - 1, d), x = new Date(t); return x.getUTCMonth() === mo - 1 && x.getUTCDate() === d ? t : NaN; }
+    if ((m = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(v))) return utc(+m[1], +m[2], +m[3]);
+    if ((m = /^(\d{1,2})[.\/](\d{1,2})[.\/](\d{4})/.exec(v))) return utc(+m[3], +m[2], +m[1]);
     return NaN;
   }
   function analyzeRows(rows) {
@@ -958,6 +1056,7 @@
   function csvCell(c) {
     if (c == null || (typeof c === 'number' && c !== c)) return '';
     var s2 = typeof c === 'number' ? String(c).replace('.', ',') : String(c);
+    if (typeof c !== 'number' && /^[=+\-@\t]/.test(s2)) s2 = "'" + s2;   // чужой текст не должен выполниться в Excel как формула
     return /[;"\r\n]/.test(s2) ? '"' + s2.replace(/"/g, '""') + '"' : s2;
   }
   function saveCSV(rows, name) {
@@ -995,45 +1094,43 @@
     var total = Math.max(1, t.total);
     var bar = segs.filter(function (x) { return x[1] > 0; }).map(function (x) { return '<span class="sb-' + x[0] + '" style="flex-grow:' + x[1] + '"></span>'; }).join('');
     var aria = segs.map(function (x) { return x[1] + ' ' + x[2]; }).join(', ');
+    var SHORT = { ok: 'готовы', warn: 'восстановление', bad: 'внимание', mute: 'нет данных' };
+    var TILE = { ok: 'mg mg-readiness', warn: 'mg mg-temp', bad: 'mg mg-ink', mute: '' };
+    var word = t.readiness == null ? 'Нет данных' : t.readiness >= 75 ? 'Можно тренироваться' : t.readiness >= 60 ? 'Умеренная нагрузка' : 'Нужна осторожность';
     var risks = t.list.map(function (x) { return x.s.risk; }).filter(function (v) { return v != null && v === v; });
     var avgRisk = risks.length ? D.mean(risks) : null;
     var onBand = Math.max(0, t.total - t.nodata.length), avgHr = Math.round(D.mean(t.list.map(function (x) { return x.s.rhr; }).filter(function (v) { return v != null; })) || 56);
     return '<section class="today" aria-labelledby="today-title">' +
-      '<div class="today-main">' +
+      '<div class="today-main mg mg-readiness">' +
         '<h2 id="today-title">Готовность команды</h2>' +
-        '<div class="today-ring">' + ring({ value: t.readiness, label: 'из 100', size: 190, stroke: 14, color: 'url(#g-ring)' }) +
-          '<div><p class="today-sub">' + deltaTxt(dR, 'за неделю') + '</p><p class="today-note">' + insight + '</p></div></div>' +
-        liveStrip({ title: 'Браслеты на связи', sub: onBand + ' из ' + t.total + ' · данные за ночь получены', hr: avgHr }) +
+        '<p class="today-big"><b data-count="' + (t.readiness == null ? '' : t.readiness) + '">' + (t.readiness == null ? '—' : t.readiness) + '</b>' + (t.readiness == null ? '' : '<span>/100</span>') + '</p>' +
+        '<span class="today-pill">' + word + (t.readiness == null ? '' : ' · ' + signed(dR) + ' за неделю') + '</span>' +
+        '<p class="today-note">' + insight + '</p>' +
+        (isPilot() ? '' : liveStrip({ title: 'Браслеты на связи', sub: onBand + ' из ' + t.total + ' · демо-симуляция', hr: avgHr })) +
       '</div>' +
       '<div class="today-split">' +
         '<div class="split-head"><h3>Состав на ' + fmtFull.format(asOfDate()) + '</h3><span>' + t.total + ' ' + plural(t.total, 'спортсмен', 'спортсмена', 'спортсменов') + '</span></div>' +
         '<div class="split-bar" role="img" aria-label="' + esc(aria) + '">' + bar + '</div>' +
-        '<ul class="split-legend">' + segs.map(function (x) {
-          return '<li><i class="sb-' + x[0] + '" aria-hidden="true"></i><b>' + x[1] + '</b><span>' + x[2] + '</span><em>' + Math.round(x[1] / total * 100) + '%</em></li>';
+        '<ul class="split-tiles">' + segs.map(function (x) {
+          return '<li class="' + TILE[x[0]] + '"><b>' + x[1] + '</b><span>' + SHORT[x[0]] + '<br>' + Math.round(x[1] / total * 100) + '%</span></li>';
         }).join('') + '</ul>' +
       '</div>' +
       '<dl class="today-stats">' +
         '<div><dt>Восстановление</dt><dd>' + (t.recovery == null ? '—' : t.recovery) + '<small>/100</small><span class="ts-note">' + deltaTxt(dV, 'за неделю') + '</span>' + sparkline(t.series('recovery', 14), 'var(--s2)') + '</dd></div>' +
-        '<div><dt>Ранние сигналы</dt><dd>' + t.signals.length + '<span class="ts-note">' + plural(t.signals.length, 'спортсмен', 'спортсмена', 'спортсменов') + ' с отклонениями</span>' + sparkline(t.series('risk', 14), 'var(--s1)') + '</dd></div>' +
+        '<div><dt>Ранние сигналы</dt><dd>' + t.signals.length + '<span class="ts-note">' + plural(t.signals.length, 'спортсмен', 'спортсмена', 'спортсменов') + ' с отклонениями</span>' + (can('risk') ? sparkline(t.series('risk', 14), 'var(--s1)') : '') + '</dd></div>' +
         (can('risk') ? '<div><dt>Средний риск травмы</dt><dd>' + (avgRisk == null ? '—' : num(avgRisk, 1)) + '<small>%</small><span class="ts-note">на 7 дней, по модели</span></dd></div>' : '<div><dt>Самочувствие · внимание</dt><dd>' + t.attention.length + '<span class="ts-note">' + plural(t.attention.length, 'спортсмен', 'спортсмена', 'спортсменов') + ' со статусом «требует внимания»</span></dd></div>') +
       '</dl>' +
     '</section>';
   }
 
   /* ======================= Живые элементы: кольца, лента браслета, набегающие числа ======================= */
-  var ringSeq = 0;
-  /* Кольцо показателя (как у WHOOP): дуга 270°, цвет по значению, число набегает при появлении */
-  function ring(o) {
-    var id = 'rg' + (++ringSeq), v = o.value, size = o.size || 150, sw = o.stroke || 11, r = (size - sw) / 2 - 2, c = 2 * Math.PI * r, arc = c * 0.75;
-    var pct = v == null ? 0 : Math.max(0, Math.min(1, v / (o.max || 100)));
-    var col = o.color || (v == null ? 'var(--st-none)' : pct >= 0.67 ? 'var(--st-ok)' : pct >= 0.34 ? 'var(--st-warn)' : 'var(--st-bad)');
-    return '<div class="ring" data-ring style="--size:' + size + 'px"><svg viewBox="0 0 ' + size + ' ' + size + '" aria-hidden="true">' +
-      '<circle class="ring-track" cx="' + size / 2 + '" cy="' + size / 2 + '" r="' + r + '" stroke-width="' + sw + '" stroke-dasharray="' + arc + ' ' + c + '" transform="rotate(135 ' + size / 2 + ' ' + size / 2 + ')"/>' +
-      '<circle class="ring-fill" cx="' + size / 2 + '" cy="' + size / 2 + '" r="' + r + '" stroke-width="' + sw + '" style="stroke:' + col + '" stroke-dasharray="' + (arc * pct) + ' ' + c + '" data-target="' + (arc * pct) + ' ' + c + '" transform="rotate(135 ' + size / 2 + ' ' + size / 2 + ')"/>' +
-      '</svg><div class="ring-in"><b data-count="' + (v == null ? '' : v) + '" data-dec="' + (o.dec || 0) + '">' + (v == null ? '—' : num(v, o.dec || 0)) + '</b>' + (o.unit ? '<small>' + o.unit + '</small>' : '') + '<span>' + esc(o.label) + '</span></div>' +
-      (o.foot ? '<p class="ring-foot">' + o.foot + '</p>' : '') + '</div>';
+  /* Карточка показателя из макета: градиент показателя, иконка, крупная цифра, подпись */
+  function metricCard(o) {
+    var v = o.value;
+    return '<article class="metric-card' + (v == null ? '' : ' mg mg-' + o.metric) + '">' + icon(o.ic) +
+      '<b><span data-count="' + (v == null ? '' : v) + '">' + (v == null ? '—' : num(v)) + '</span>' + (v == null ? '' : '<small>/100</small>') + '</b><span>' + esc(o.label) + '</span>' + (o.foot ? '<em>' + o.foot + '</em>' : '') + '</article>';
   }
-  /* Числа «набегают» и дуги колец заполняются один раз после отрисовки раздела */
+  /* Числа «набегают» один раз после отрисовки раздела */
   function animateNumbers(root) {
     if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     var t0 = performance.now(), D0 = 900;
@@ -1041,7 +1138,6 @@
       var v = parseFloat(el.getAttribute('data-count')); if (!(v === v)) return null;
       return { el: el, v: v, dec: +el.getAttribute('data-dec') || 0, suffix: '' };
     }).filter(Boolean);
-    root.querySelectorAll('.ring-fill').forEach(function (c) { var t = c.getAttribute('data-target'); c.setAttribute('stroke-dasharray', '0 99999'); requestAnimationFrame(function () { c.style.transition = 'stroke-dasharray 1.1s cubic-bezier(.2,.7,.2,1)'; c.setAttribute('stroke-dasharray', t); }); });
     if (!items.length) return;
     function frame(now) {
       var k = Math.min(1, (now - t0) / D0), e = 1 - Math.pow(1 - k, 3);
@@ -1051,20 +1147,24 @@
     requestAnimationFrame(frame);
   }
   /* Лента браслета: пульс идёт в реальном времени (симуляция вокруг пульса покоя спортсмена или команды) */
-  var LIVE = { timer: null };
+  var LIVE = { timer: null, io: null, resize: null };
+  // один обработчик на весь кабинет: раньше каждая отрисовка добавляла свой и держала старую страницу в памяти
+  window.addEventListener('resize', function () { if (LIVE.resize) LIVE.resize(); }, { passive: true });
   function liveStrip(o) {
     return '<div class="live" data-live-strip data-hr="' + (o.hr || 58) + '"><div class="live-head"><span class="live-dot"></span><b>' + esc(o.title || 'Браслет на связи') + '</b><span class="live-sub">' + esc(o.sub || '') + '</span><span class="live-val"><b data-live-hr>' + (o.hr || 58) + '</b> уд/мин</span></div>' +
       '<canvas class="live-canvas" height="64" aria-label="Лента пульса с браслета в реальном времени"></canvas></div>';
   }
   function mountLive(root) {
     if (LIVE.timer) { cancelAnimationFrame(LIVE.timer); LIVE.timer = null; }
+    if (LIVE.io) { LIVE.io.disconnect(); LIVE.io = null; }
+    LIVE.resize = null;
     var strip = root.querySelector('[data-live-strip]'); if (!strip) return;
     var cv = strip.querySelector('canvas'), ctx = cv.getContext('2d'), hrEl = strip.querySelector('[data-live-hr]');
     var baseHr = +strip.getAttribute('data-hr') || 58, hr = baseHr, phase = 0, buf = [], W = 0, H = 64, dpr = Math.min(2, window.devicePixelRatio || 1);
     var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     function size() { W = strip.clientWidth; cv.width = W * dpr; cv.height = H * dpr; cv.style.width = W + 'px'; ctx.setTransform(dpr, 0, 0, dpr, 0, 0); }
     size();
-    var col = getComputedStyle(document.documentElement).getPropertyValue('--s1').trim() || '#d9661f';
+    var col = getComputedStyle(cv).color || '#1f35c8';
     function ecg(t) { // форма QRS на периоде 1
       var x = t % 1;
       if (x < 0.08) return Math.sin(x / 0.08 * Math.PI) * 0.12;        // P
@@ -1077,8 +1177,11 @@
       if (x < 0.62) return Math.sin((x - 0.48) / 0.14 * Math.PI) * 0.26; // T
       return 0;
     }
-    var last = performance.now();
+    var last = performance.now(), seen = true;
     function tick(now) {
+      LIVE.timer = null;
+      if (!seen && !reduced) return;                                     // лента за пределами экрана не рисуется
+      if (now - last < 30 && !reduced) { LIVE.timer = requestAnimationFrame(tick); return; }   // ~30 кадров/с достаточно
       var dt = Math.min(0.05, (now - last) / 1000); last = now;
       if (!reduced) { phase += dt * hr / 60; }
       if (Math.random() < 0.02) { hr = Math.max(44, Math.min(110, hr + (Math.random() - 0.5) * 3)); hrEl.textContent = Math.round(hr); }
@@ -1098,31 +1201,58 @@
       if (!reduced) LIVE.timer = requestAnimationFrame(tick); else LIVE.timer = null;
     }
     LIVE.timer = requestAnimationFrame(tick);
-    window.addEventListener('resize', size, { passive: true });
+    LIVE.resize = size;
+    if (!reduced && 'IntersectionObserver' in window) {
+      LIVE.io = new IntersectionObserver(function (en) {
+        seen = en[en.length - 1].isIntersecting;
+        if (seen && !LIVE.timer) { last = performance.now(); LIVE.timer = requestAnimationFrame(tick); }
+      });
+      LIVE.io.observe(strip);
+    }
   }
 
   /* ======================= Вход: профиль специалиста на этом устройстве ======================= */
   function hasProfile() { return !!(state.profile && state.profile.name); }
-  function welcomeScreen() {
-    var root = document.getElementById('welcome');
-    if (!root) { root = document.createElement('div'); root.id = 'welcome'; root.className = 'welcome'; root.setAttribute('role', 'dialog'); root.setAttribute('aria-modal', 'true'); root.setAttribute('aria-labelledby', 'wc-title'); document.body.appendChild(root); }
+  var gate = false, gateTimer = 0;       // открыт экран входа
+  /* Экран входа поверх кабинета: слева — фото, справа — форма. Возвращает форму */
+  function openWelcome(html) {
+    var root = document.getElementById('welcome'), form = document.createElement('form');
+    clearTimeout(gateTimer); gate = true;
+    if (!root) {
+      root = document.createElement('div'); root.id = 'welcome'; root.className = 'welcome'; root.setAttribute('role', 'dialog'); root.setAttribute('aria-modal', 'true'); root.setAttribute('aria-labelledby', 'wc-title');
+      root.innerHTML = welcomeLeft();
+      document.body.appendChild(root);
+    }
+    root.classList.remove('wc-out');
     document.body.classList.add('has-welcome');
-    var roles = Object.keys(ROLES).map(function (k) { return '<label class="wc-role"><input type="radio" name="wc-role" value="' + k + '"' + (k === 'doctor' ? ' checked' : '') + '><span>' + ROLES[k].title + '</span></label>'; }).join('');
-    root.innerHTML =
-      '<div class="wc-left" aria-hidden="true">' +
-        '<div class="wc-brand"><svg viewBox="0 0 34 34"><rect width="34" height="34" rx="10" fill="url(#g-brand)"/><path d="M6 18h5l2.5-6 4 11 3-8 1.5 3H28" fill="none" stroke="#2a1606" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>AI Sports</div>' +
-        '<div class="wc-stage">' +
-          '<svg class="wc-orbit" viewBox="0 0 520 520"><circle cx="260" cy="260" r="236" class="o1"/><circle cx="260" cy="260" r="176" class="o2"/></svg>' +
-          '<div class="wc-band"><img src="band-v5-s.webp" width="520" height="520" alt=""><span class="wc-dot"></span></div>' +
-          '<div class="wc-ring">' +
-            [['-62deg','61','уд/мин','heart','hr'],['18deg','64','HRV, мс','activity',''],['104deg','98','SpO₂, %','sleep',''],['196deg','36,4','°C кожи','flask',''],['278deg','7:42','сон','sleep','']].map(function (c) {
-              return '<div class="wc-chip" style="--a:' + c[0] + '"><i class="' + c[4] + '">' + icon(c[3], 'icon-sm') + '</i><b>' + c[1] + '</b><span>' + c[2] + '</span></div>';
-            }).join('') +
-          '</div>' +
-        '</div>' +
-        '<p class="wc-tag">Браслет измеряет ночью. Утром решение принимаете вы.</p>' +
+    if (SERVER) document.getElementById('app').inert = true;
+    form.className = 'wc-form'; form.id = 'wc-form'; form.noValidate = true;
+    form.innerHTML = html;
+    var prev = root.querySelector('.wc-form');
+    if (prev) prev.replaceWith(form); else root.appendChild(form);
+    return form;
+  }
+  function closeWelcome() {
+    var root = document.getElementById('welcome');
+    gate = false;
+    document.getElementById('app').inert = false;
+    if (!root) return;
+    root.classList.add('wc-out');
+    gateTimer = setTimeout(function () { root.remove(); document.body.classList.remove('has-welcome'); }, 420);
+  }
+  function welcomeLeft() {
+    return '<div class="wc-left" aria-hidden="true">' +
+      '<img class="wc-photo" src="photo-doctor.webp" width="900" height="1380" alt="">' +
+      '<div class="wc-brand"><svg viewBox="0 0 34 34"><rect width="34" height="34" rx="10" fill="url(#g-brand)"/><path d="M6 18h5l2.5-6 4 11 3-8 1.5 3H28" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>AI Sports</div>' +
+      '<div class="wc-cards">' +
+        [['pulse', '61', 'Пульс, уд/мин'], ['hrv', '64', 'HRV, мс'], ['sleep', '7:42', 'Сон']].map(function (c) { return '<div class="mg mg-' + c[0] + '"><b>' + c[1] + '</b><span>' + c[2] + '</span></div>'; }).join('') +
       '</div>' +
-      '<form class="wc-form" id="wc-form" novalidate>' +
+      '<p class="wc-tag">Браслет измеряет ночью. Утром решение принимаете вы.</p>' +
+    '</div>';
+  }
+  function welcomeScreen() {
+    var roles = Object.keys(ROLES).map(function (k) { return '<label class="wc-role"><input type="radio" name="wc-role" value="' + k + '"' + (k === 'doctor' ? ' checked' : '') + '><span>' + ROLES[k].title + '</span></label>'; }).join('');
+    var root = openWelcome(
         '<h1 id="wc-title">Добро пожаловать в кабинет</h1>' +
         '<p class="wc-sub">Представьтесь — имя появится в шапке, журнале действий и отчётах. Всё хранится только на этом устройстве.</p>' +
         '<div class="field"><label for="wc-name">Имя и фамилия</label><input class="input" id="wc-name" maxlength="60" autocomplete="name" placeholder="Например, Ербол Сапаров" required aria-describedby="wc-err"><span class="err" id="wc-err"></span></div>' +
@@ -1131,11 +1261,11 @@
           '<button class="wc-way" type="submit" data-way="pilot"><b>' + icon('users', 'icon-sm') + 'Создать команду</b><span>Реальный состав, чек-ины с телефона, браслет и отчёты. Для пилота.</span></button>' +
           '<button class="wc-way" type="submit" data-way="demo"><b>' + icon('spark', 'icon-sm') + 'Сначала посмотреть на демо</b><span>24 вымышленных спортсмена и 84 дня данных. Команду можно создать позже.</span></button>' +
         '</div>' +
-        '<p class="wc-foot">Нажимая кнопку, вы принимаете <a href="/terms">условия использования</a>. Платформа не является медицинским изделием.</p>' +
-      '</form>';
+        '<p class="wc-foot">Нажимая кнопку, вы принимаете <a href="/terms">условия использования</a>. Платформа не является медицинским изделием.</p>'
+    );
     var way = 'pilot';
     root.querySelectorAll('.wc-way').forEach(function (b) { b.addEventListener('click', function () { way = b.getAttribute('data-way'); }); });
-    root.querySelector('#wc-form').addEventListener('submit', function (e) {
+    root.addEventListener('submit', function (e) {
       e.preventDefault();
       var nm = root.querySelector('#wc-name'), name = nm.value.replace(/\s+/g, ' ').trim();
       if (name.length < 2) { nm.setAttribute('aria-invalid', 'true'); root.querySelector('#wc-err').textContent = 'Укажите имя — оно нужно для журнала действий'; nm.focus(); return; }
@@ -1146,8 +1276,7 @@
       save();
       if (pilot && !pilot.staff) pilot.staff = {};
       if (pilot) { pilot.staff[role] = pilot.staff[role] || name; savePilot(); }
-      root.classList.add('wc-out');
-      setTimeout(function () { root.remove(); document.body.classList.remove('has-welcome'); }, 420);
+      closeWelcome();
       logEvent('role', 'Вход в кабинет: ' + name);
       if (way === 'pilot' && !pilot) { go('overview'); render(); setTimeout(setupPilotModal, 450); }
       else { if (way === 'pilot' && pilot) { state.ws = 'pilot'; save(); rebuild(); } go('overview'); render(); toast('Здравствуйте, ' + name.split(' ')[0] + '!'); }
@@ -1155,10 +1284,14 @@
     setTimeout(function () { var n = root.querySelector('#wc-name'); if (n) n.focus(); }, 80);
   }
   function signOut() {
+    if (SERVER) { SRV.signOut(); return; }
     state.profile = null; save();
     location.hash = '#/overview';
     welcomeScreen();
   }
+
+  /* Нагрузку вносят врач и тренер: психологу сервер её не показывает */
+  function loadButton() { return hiddenField('srpe') ? '' : '<button class="btn btn-ghost" type="button" data-action="team-load">' + icon('load') + '<span class="lbl">Нагрузка дня</span></button>'; }
 
   /* ---------- Overview ---------- */
   RENDER.overview = function () {
@@ -1183,12 +1316,15 @@
         '<h2 class="title-m" style="margin:0">С чего начать пилот</h2>' +
         '<div class="steps-app">' +
         '<div class="step-card"><span class="n">01</span><b>Импортируйте историю</b><p>Если нагрузка велась в таблице — загрузите CSV, и модели сразу получат контекст (для риска нужно ≥ 35 дней).</p><button class="btn btn-primary btn-sm" type="button" data-action="pilot-import" style="align-self:flex-start">' + icon('upload', 'icon-sm') + 'Импорт истории</button></div>' +
-        '<div class="step-card"><span class="n">02</span><b>Раздайте ссылки на чек-ин</b><p>Каждый спортсмен отвечает с телефона за минуту, ответы приходят вам зашифрованными ссылками. После тренировки — «Нагрузка дня» для всей команды.</p><button class="btn btn-ghost btn-sm" type="button" data-action="team-links" style="align-self:flex-start">' + icon('link', 'icon-sm') + 'Ссылки для команды</button></div>' +
-        '<div class="step-card"><span class="n">03</span><b>Настройте резервную копию</b><p>Данные живут только на этом устройстве — скачивайте зашифрованную копию хотя бы раз в неделю.</p><button class="btn btn-ghost btn-sm" type="button" data-action="pilot-backup" style="align-self:flex-start">' + icon('download', 'icon-sm') + 'Резервная копия</button></div>' +
+        '<div class="step-card"><span class="n">02</span><b>Раздайте ссылки на чек-ин</b><p>Каждый спортсмен отвечает с телефона за минуту, ' + where('ответы приходят вам зашифрованными ссылками', 'ответ сразу появляется в кабинете') + '. После тренировки — «Нагрузка дня» для всей команды.</p><button class="btn btn-ghost btn-sm" type="button" data-action="team-links" style="align-self:flex-start">' + icon('link', 'icon-sm') + 'Ссылки для команды</button></div>' +
+        (SERVER
+          ? '<div class="step-card"><span class="n">03</span><b>Подключите коллег</b><p>Администратор команды создаёт учётные записи врачу, тренеру и психологу. Каждый входит со своего устройства и видит только своё.</p><a class="btn btn-ghost btn-sm" href="#/settings" style="align-self:flex-start">' + icon('users', 'icon-sm') + 'Кто что видит</a></div>'
+          : '<div class="step-card"><span class="n">03</span><b>Настройте резервную копию</b><p>Данные живут только на этом устройстве — скачивайте зашифрованную копию хотя бы раз в неделю.</p><button class="btn btn-ghost btn-sm" type="button" data-action="pilot-backup" style="align-self:flex-start">' + icon('download', 'icon-sm') + 'Резервная копия</button></div>') +
         '</div></section>';
     }
 
-    return pageHead('overview', isPilot() ? '<button class="btn btn-ghost" type="button" data-action="inbox">' + icon('brain') + '<span class="lbl">Входящие чек-ины</span></button><button class="btn btn-ghost" type="button" data-action="team-load">' + icon('load') + '<span class="lbl">Нагрузка дня</span></button>' : '') +
+    var linksBtn = SERVER ? '<button class="btn btn-ghost" type="button" data-action="team-links">' + icon('link') + '<span class="lbl">Ссылки на чек-ин</span></button>' : '<button class="btn btn-ghost" type="button" data-action="inbox">' + icon('brain') + '<span class="lbl">Входящие чек-ины</span></button>';
+    return pageHead('overview', isPilot() ? linksBtn + loadButton() : '') +
       todayPanel(t, dR, dV, insight) + pilotStart +
       '<div class="grid g-main">' +
         '<section class="panel" aria-labelledby="dyn-title"><div class="panel-head"><div><h2 id="dyn-title">Готовность и восстановление</h2><p>Среднее по команде, из 100</p></div>' +
@@ -1198,12 +1334,12 @@
           '</div></section>' +
         '<section class="panel" aria-labelledby="att-title"><div class="panel-head"><div><h2 id="att-title">Ранние сигналы <span class="count">' + t.signals.length + '</span></h2><p>Отклонения от личной нормы, по убыванию риска</p></div></div>' +
           '<div class="list" style="margin-top:8px">' + (t.signals.slice(0, 3).map(function (x) { return athleteRow(x, { flags: true }); }).join('') || '<div class="empty">' + icon('check') + 'Ранних сигналов нет</div>') + '</div>' +
-          '<div class="panel-foot"><span>Сигнал — не диагноз</span><a class="btn btn-ghost btn-sm" href="#/analytics">Открыть анализ рисков ' + icon('arrow', 'icon-sm') + '</a></div></section>' +
+          '<div class="panel-foot"><span>Сигнал — не диагноз</span>' + (can('risk') ? '<a class="btn btn-ghost btn-sm" href="#/analytics">Открыть анализ рисков ' + icon('arrow', 'icon-sm') + '</a>' : '') + '</div></section>' +
       '</div>' +
       '<div class="grid g-main">' +
-        '<section class="panel" aria-labelledby="tbl-title"><div class="panel-head"><div><h2 id="tbl-title">Спортсмены <span class="badge plain mute">' + t.total + '</span></h2><p>Сначала — с наибольшим риском травмы по модели</p></div><a class="btn btn-ghost btn-sm" href="#/athletes">Все спортсмены ' + icon('arrow', 'icon-sm') + '</a></div>' +
+        '<section class="panel" aria-labelledby="tbl-title"><div class="panel-head"><div><h2 id="tbl-title">Спортсмены <span class="badge plain mute">' + t.total + '</span></h2>' + (can('risk') ? '<p>Сначала — с наибольшим риском травмы по модели</p>' : '') + '</div><a class="btn btn-ghost btn-sm" href="#/athletes">Все спортсмены ' + icon('arrow', 'icon-sm') + '</a></div>' +
           '<div style="margin-top:12px">' + teamTable(top5, { readiness: true, risk: true, status: true }, { lite: true }) + '</div>' +
-          '<div class="panel-foot"><span>Показано ' + Math.min(5, t.total) + ' из ' + t.total + '</span><span>' + icon('refresh', 'icon-sm') + (isPilot() ? ' Данные на этом устройстве' : ' Данные синхронизированы') + '</span></div></section>' +
+          '<div class="panel-foot"><span>Показано ' + Math.min(5, t.total) + ' из ' + t.total + '</span><span>' + icon('refresh', 'icon-sm') + (isPilot() ? where(' Данные на этом устройстве', ' Данные на сервере') : ' Данные синхронизированы') + '</span></div></section>' +
         '<section class="panel" aria-labelledby="rec-title"><div class="panel-head"><div><h2 id="rec-title">Рекомендации</h2><p>Ждут решения специалиста</p></div></div>' +
           '<div style="margin-top:8px">' + (recs.map(recCard).join('') || '<div class="empty">' + icon('check') + 'Все рекомендации рассмотрены</div>') + '</div>' +
           '<div class="panel-foot"><span>Решение принимает специалист</span><a class="btn btn-ghost btn-sm" href="#/recommendations">Все рекомендации ' + icon('arrow', 'icon-sm') + '</a></div></section>' +
@@ -1211,29 +1347,33 @@
   };
 
   /* ---------- Athletes ---------- */
+  function athleteRows() {
+    var rows = filterRows(team().list, state.filter), q = ui.q.trim().toLowerCase();
+    if (q) rows = rows.filter(function (x) { return (x.a.short + ' ' + x.a.posName + ' ' + x.a.num).toLowerCase().indexOf(q) > -1; });
+    return sortRows(rows);
+  }
+  function drawAthletes() {
+    var tw = document.getElementById('ath-table'), n = document.getElementById('ath-shown'); if (!tw) return;
+    var rows = athleteRows();
+    tw.innerHTML = teamTable(rows, state.cols, { sortable: true });
+    if (n) n.textContent = 'Показано ' + rows.length + ' из ' + team().total;
+    a11yScrollRegions(tw);
+  }
   RENDER.athletes = function () {
-    var t = team();
-    var rows = filterRows(t.list, state.filter);
-    if (ui.q) { var q = ui.q.toLowerCase(); rows = rows.filter(function (x) { return (x.a.short + ' ' + x.a.posName + ' ' + x.a.num).toLowerCase().indexOf(q) > -1; }); }
-    rows = sortRows(rows);
-    return pageHead('athletes', (isPilot() ? '<button class="btn btn-ghost" type="button" data-action="team-load">' + icon('load') + '<span class="lbl">Нагрузка дня</span></button>' : '') + '<button class="btn btn-ghost" type="button" data-action="add-athlete">' + icon('plus') + '<span class="lbl">Добавить спортсмена</span></button>') +
+    var t = team(), rows = athleteRows();
+    return pageHead('athletes', (isPilot() ? loadButton() : '') + '<button class="btn btn-ghost" type="button" data-action="add-athlete">' + icon('plus') + '<span class="lbl">Добавить спортсмена</span></button>') +
       '<section class="panel" aria-labelledby="ath-title"><div class="panel-head"><div><h2 id="ath-title">Состав <span class="badge plain mute">' + t.total + '</span></h2><p>Нажмите на строку, чтобы открыть карточку спортсмена</p></div></div>' +
       '<div class="table-tools"><div class="left">' + filterTabs(t, state.filter) +
       '<label class="mini-search">' + icon('search', 'icon-sm') + '<span class="sr-only">Поиск по составу</span><input type="search" id="ath-q" placeholder="Имя, позиция или номер" value="' + esc(ui.q) + '" autocomplete="off"></label></div>' +
       '<button class="icon-btn" type="button" data-action="cols" aria-label="Настроить колонки" aria-haspopup="menu">' + icon('sliders') + '</button></div>' +
       '<div id="ath-table">' + teamTable(rows, state.cols, { sortable: true }) + '</div>' +
-      '<div class="panel-foot"><span>Показано ' + rows.length + ' из ' + t.total + '</span><span>' + icon('refresh', 'icon-sm') + ' Срез на ' + fmtFull.format(asOfDate()) + '</span></div></section>' + footerStrip();
+      '<div class="panel-foot"><span id="ath-shown">Показано ' + rows.length + ' из ' + t.total + '</span><span>' + icon('refresh', 'icon-sm') + ' Срез на ' + fmtFull.format(asOfDate()) + '</span></div></section>' + footerStrip();
   };
   MOUNT.athletes = function () {
     var inp = document.getElementById('ath-q');
     if (!inp) return;
-    inp.addEventListener('input', function () {
-      ui.q = inp.value;
-      var pos = inp.selectionStart;
-      render();
-      var ni = document.getElementById('ath-q');
-      if (ni) { ni.focus(); try { ni.setSelectionRange(pos, pos); } catch (e) { /* noop */ } }
-    });
+    // при вводе перерисовывается только таблица, а не весь раздел
+    inp.addEventListener('input', function () { ui.q = inp.value; drawAthletes(); });
   };
 
   /* ---------- Twin ---------- */
@@ -1250,7 +1390,7 @@
   /* Самочувствие спортсмена по последним чек-инам — для психолога вместо факторов риска травмы */
   function wellbeingHtml(a) {
     var list = isPilot()
-      ? a.days.slice().reverse().filter(function (d) { return d.well; }).slice(0, 7).map(function (d) { var w = d.well; return { mood: w.mood, stress: w.stress != null ? 6 - w.stress : null, motivation: null, sleepq: w.sleep_quality, fatigue: w.fatigue }; })
+      ? a.days.slice().reverse().filter(function (d) { return d.well; }).slice(0, 7).map(function (d) { var w = d.well; return { mood: w.mood, stress: w.stress != null ? 6 - w.stress : null, motivation: null, sleepq: w.sleep_quality, fatigue: w.fatigue != null ? 6 - w.fatigue : null }; })
       : (state.checkins[a.id] || []).slice(0, 7);
     if (!list.length) return '<div class="empty">' + icon('info') + 'Чек-инов пока нет — попросите спортсмена заполнить утренний опрос</div>';
     function avgOf(k) { var v = list.map(function (c) { return c[k]; }).filter(function (x) { return x != null; }); return v.length ? D.mean(v) : null; }
@@ -1268,7 +1408,7 @@
     var mental = ci ? Math.round(((ci.mood + ci.motivation + (6 - ci.stress) + ci.sleepq + (6 - ci.soreness)) / 25) * 100) : null;
     if (isPilot() && s.well) {
       var wParts = [s.well.mood, s.well.stress, s.well.sleep_quality].filter(function (v) { return v != null; });
-      mental = wParts.length ? Math.round(D.mean(wParts) / 5 * 100) : null;
+      mental = onServer() ? (s.der && s.der.mental != null ? s.der.mental : null) : wParts.length ? Math.round(D.mean(wParts) / 5 * 100) : null;
     }
     var axes = [
       { name: 'Готовность', v: s.readiness }, { name: 'Восстановление', v: s.recovery },
@@ -1282,15 +1422,16 @@
     var checkins = isPilot()
       ? a.days.slice().reverse().filter(function (d2) { return d2.well; }).slice(0, 5).map(function (d2) {
           var w2 = d2.well;
-          return { ts: d2.date.getTime(), dateOnly: true, readiness: w2.readiness, mood: w2.mood, stress: w2.stress != null ? 6 - w2.stress : null, motivation: null, sleepq: w2.sleep_quality, soreness: w2.soreness != null ? 6 - w2.soreness : null, fatigue: w2.fatigue != null ? 6 - w2.fatigue : null, note: d2.noteTxt || '' };
+          return { ts: d2.date.getTime(), der: d2.der, dateOnly: true, readiness: w2.readiness, mood: w2.mood, stress: w2.stress != null ? 6 - w2.stress : null, motivation: null, sleepq: w2.sleep_quality, soreness: w2.soreness != null ? 6 - w2.soreness : null, fatigue: w2.fatigue != null ? 6 - w2.fatigue : null, note: d2.noteTxt || '' };
         })
       : (state.checkins[a.id] || []);
     var obs = checkins.slice(0, 5).map(function (c) {
-      var st = checkinStatus(c);
+      var st = onServer() ? c.der && c.der.status : checkinStatus(c);     // врачу и тренеру сервер отдаёт готовый статус вместо ответов
       var detail = can('psych') ?
-        [['Настроение', c.mood], ['стресс', c.stress], ['мотивация', c.motivation], ['сон', c.sleepq], ['болезненность', c.soreness], ['усталость', c.fatigue]].filter(function (x) { return x[1] != null; }).map(function (x) { return x[0] + ' ' + x[1] + '/5'; }).join(' · ') + (c.note ? '<br><span class="muted">«' + esc(c.note) + '»</span>' : '') :
-        'Обобщённый статус: ' + (st === 'attention' ? '<span class="val-warn">требуется внимание психолога</span>' : '<span class="val-good">в норме</span>');
-      return '<div class="journal-row"><span class="dot" style="background:' + (st === 'attention' ? 'var(--orange)' : 'var(--mint)') + '"></span><div><b>' + (c.dateOnly ? fmtFull.format(new Date(c.ts)) : fmtTime.format(new Date(c.ts))) + (c.readiness != null ? ' · готовность ' + c.readiness + '/10' : '') + '</b><span>' + detail + '</span></div></div>';
+        [['Настроение', c.mood], ['стресс', c.stress], ['мотивация', c.motivation], ['сон', c.sleepq], ['болезненность', c.soreness], ['усталость', c.fatigue]].filter(function (x) { return x[1] != null; }).map(function (x) { return x[0] + ' ' + x[1] + '/5'; }).join(' · ') :
+        'Обобщённый статус: ' + (st === 'attention' ? '<span class="val-warn">требуется внимание психолога</span>' : st === 'ok' ? '<span class="val-good">в норме</span>' : SRV.has('doctor') || SRV.has('psych') ? 'обновляется' : 'спортсмен не давал согласия показывать его тренеру');
+      if (c.note && can('note')) detail += '<br><span class="muted">«' + esc(c.note) + '»</span>';
+      return '<div class="journal-row"><span class="dot" style="background:' + (st === 'attention' ? 'var(--orange)' : st ? 'var(--mint)' : 'var(--faint)') + '"></span><div><b>' + (c.dateOnly ? fmtFull.format(new Date(c.ts)) : fmtTime.format(new Date(c.ts))) + (c.readiness != null ? ' · готовность ' + c.readiness + '/10' : '') + '</b><span>' + detail + '</span></div></div>';
     }).join('');
     var labs = '';
     if (a.labs) {
@@ -1303,22 +1444,22 @@
       '<section class="panel" style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:16px 20px">' +
         '<div class="person"><span class="kpi-ic v">' + icon('twin', 'icon-sm') + '</span><span><b>Персональный профиль спортсмена</b><span>Данные устройства, анализы, нагрузка и самочувствие — в одной модели</span></span></div>' +
         athleteSelect('twin-select', a.id, 'Выбрать спортсмена') + '</section>' +
-      '<section class="panel rings-panel"><div class="rings">' +
-        ring({ value: s.recovery, label: 'Восстановление', foot: s.hrv != null ? 'HRV ' + num(s.hrv) + ' мс' + (s.hrvPct != null ? ' · ' + (s.hrvPct > 0 ? '+' : '') + s.hrvPct + '% к норме' : '') : 'Нет данных браслета' }) +
-        ring({ value: s.readiness, label: 'Готовность', foot: s.fc ? 'Завтра ' + num(s.fc.value, 1) + ' / 10 по модели' : 'Нужен утренний чек-ин' }) +
-        ring({ value: s.sleep == null ? null : Math.round(D.clamp(s.sleep / 8.5, 0, 1) * 100), label: 'Сон', foot: s.sleep == null ? 'Нет данных' : D.fmtHours(s.sleep) + ' · цель 8 ч 30' }) +
-        ring({ value: s.risk == null ? null : Math.round(100 - D.clamp(s.risk / 20, 0, 1) * 100), label: 'Запас по травме', foot: s.risk == null ? 'Мало истории нагрузки' : 'Риск ' + num(s.risk, 1) + '% на 7 дней' }) +
-      '</div>' + liveStrip({ title: 'Браслет ' + esc(a.short), sub: s.status === 'nodata' ? 'нет связи больше суток' : 'синхронизация ночью · пульс покоя ' + (s.rhr != null ? num(s.rhr) : '—'), hr: s.rhr || 56 }) + '</section>' +
+      '<section class="metrics" aria-label="Показатели сегодня"><div class="metrics-row">' +
+        metricCard({ metric: 'readiness', ic: 'activity', value: s.readiness, label: 'Готовность', foot: s.fc ? 'Завтра ' + num(s.fc.value, 1) + ' / 10 по модели' : 'Нужен утренний чек-ин' }) +
+        metricCard({ metric: 'hrv', ic: 'heart', value: s.recovery, label: 'Восстановление', foot: s.hrv != null ? 'HRV ' + num(s.hrv) + ' мс' + (s.hrvPct != null ? ' · ' + (s.hrvPct > 0 ? '+' : '') + s.hrvPct + '% к норме' : '') : 'Нет данных браслета' }) +
+        metricCard({ metric: 'sleep', ic: 'sleep', value: s.sleep == null ? null : Math.round(D.clamp(s.sleep / 8.5, 0, 1) * 100), label: 'Сон', foot: s.sleep == null ? 'Нет данных' : D.fmtHours(s.sleep) + ' · цель 8 ч 30' }) +
+        (can('risk') ? metricCard({ metric: 'pulse', ic: 'shield', value: s.risk == null ? null : Math.round(100 - D.clamp(s.risk / 20, 0, 1) * 100), label: 'Запас по травме', foot: s.risk == null ? 'Мало истории нагрузки' : 'Риск ' + num(s.risk, 1) + '% на 7 дней' }) : '') +
+      '</div>' + (isPilot() || s.status === 'nodata' ? '' : liveStrip({ title: 'Браслет ' + a.short, sub: 'демо-симуляция · пульс покоя ' + (s.rhr != null ? num(s.rhr) : '—'), hr: s.rhr || 56 })) + '</section>' +
       '<div class="grid g-main-r">' +
         '<section class="panel twin-profile" aria-label="Профиль">' + avatar(a, 'xl') + '<h2>' + esc(a.short) + '</h2><p>' + esc(a.posName) + ' · № ' + esc(a.num) + (a.age ? ' · ' + a.age + ' лет' : '') + '</p>' + statusBadge(s.status) + radar(axes) +
           '<p style="font-size:12.5px">Шкалы 0–100 относительно личной нормы спортсмена</p></section>' +
-        '<section class="panel" aria-labelledby="today-title"><div class="panel-head"><div><h2 id="today-title">Сегодняшнее состояние</h2><p>' + fmtFull.format(asOfDate()) + '</p></div>' + (s.signal ? '<span class="badge warn">' + esc(s.signal) + '</span>' : '') + '</div><div class="panel-body" style="display:flex;flex-direction:column;gap:16px">' +
+        '<section class="panel" aria-labelledby="today-title"><div class="panel-head"><div><h2 id="today-title">Сегодняшнее состояние</h2><p>' + fmtFull.format(asOfDate()) + '</p></div>' + (s.signal ? '<span class="badge warn wrap">' + esc(s.signal) + '</span>' : '') + '</div><div class="panel-body" style="display:flex;flex-direction:column;gap:16px">' +
           (s.status === 'nodata' ? '<div class="note warn">' + icon('alert', 'icon-sm') + '<span>Нет свежих данных с устройства. Показатели появятся после синхронизации; первые 14–28 дней формируется личная норма.</span></div>' : '') +
-          '<div class="metric-tiles"><div class="tile"><span>' + icon('activity', 'icon-sm') + 'Готовность</span><b class="' + scoreClass(s.readiness) + '">' + num(s.readiness) + '<small> /100</small></b></div><div class="tile"><span>' + icon('heart', 'icon-sm') + 'Восстановление</span><b class="' + scoreClass(s.recovery) + '">' + num(s.recovery) + '<small> /100</small></b></div><div class="tile"><span>' + icon('shield', 'icon-sm') + 'Риск травмы · 7 дн.</span><b class="' + riskClass(s.rr) + '">' + fmtRisk(s) + '</b><em>' + fmtRR(s.rr) + ' к среднему · модель</em></div></div>' +
+          '<div class="metric-tiles"><div class="tile"><span>' + icon('activity', 'icon-sm') + 'Готовность</span><b class="' + scoreClass(s.readiness) + '">' + num(s.readiness) + '<small> /100</small></b></div><div class="tile"><span>' + icon('heart', 'icon-sm') + 'Восстановление</span><b class="' + scoreClass(s.recovery) + '">' + num(s.recovery) + '<small> /100</small></b></div>' + (can('risk') ? '<div class="tile"><span>' + icon('shield', 'icon-sm') + 'Риск травмы · 7 дн.</span><b class="' + riskClass(s.rr) + '">' + fmtRisk(s) + '</b><em>' + fmtRR(s.rr) + ' к среднему · модель</em></div>' : '') + '</div>' +
           (isPilot()
-            ? '<div class="kv"><div><span>' + icon('sleep', 'icon-sm') + 'Сон</span><b>' + D.fmtHours(s.sleep) + '</b></div><div><span>' + icon('load', 'icon-sm') + 'Нагрузка вчера</span><b>' + (a.days[idx - 1] && a.days[idx - 1].load != null ? num(a.days[idx - 1].load) + ' у.е.' : '—') + '</b></div><div><span>' + icon('activity', 'icon-sm') + 'Самооценка</span><b>' + (s.well && s.well.readiness != null ? s.well.readiness + ' / 10' : '—') + '</b></div><div><span>' + icon('chart', 'icon-sm') + 'ACWR</span><b>' + (s.acwr == null ? '—' : num(s.acwr, 2)) + '</b></div></div>' + bandLine(a, idx)
-            : '<div class="kv"><div><span>' + icon('sleep', 'icon-sm') + 'Сон</span><b>' + D.fmtHours(s.sleep) + '</b></div><div><span>' + icon('heart', 'icon-sm') + 'HRV</span><b>' + (s.hrv == null ? '—' : num(s.hrv) + ' мс') + '</b></div><div><span>' + icon('activity', 'icon-sm') + 'Пульс покоя</span><b>' + (s.rhr == null ? '—' : s.rhr + ' уд/мин') + '</b></div><div><span>' + icon('load', 'icon-sm') + 'ACWR</span><b>' + (s.acwr == null ? '—' : num(s.acwr, 2)) + '</b></div></div>') +
-          '<div><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><div><b style="font-size:14.5px">Утренний чек-ин</b><p class="muted" style="margin:2px 0 0;font-size:13px">Самочувствие, сон и вчерашняя тренировка — обновляет прогноз модели. Не является психологической диагностикой.</p></div><span style="display:flex;gap:8px;flex-wrap:wrap">' + (isPilot() && cryptoReady() ? '<button class="btn btn-ghost btn-sm" type="button" data-action="athlete-link" data-id="' + a.id + '">' + icon('link', 'icon-sm') + 'Ссылка для телефона</button>' : '') + '<button class="btn btn-primary btn-sm" type="button" data-action="checkin" data-id="' + a.id + '">' + icon('brain', 'icon-sm') + (isPilot() ? 'Внести за спортсмена' : 'Пройти чек-ин') + '</button></span></div>' +
+            ? '<div class="kv"><div><span>' + icon('sleep', 'icon-sm') + 'Сон</span><b>' + D.fmtHours(s.sleep) + '</b></div>' + (hiddenField('srpe') ? '' : '<div><span>' + icon('load', 'icon-sm') + 'Нагрузка вчера</span><b>' + (a.days[idx - 1] && a.days[idx - 1].load != null ? num(a.days[idx - 1].load) + ' у.е.' : '—') + '</b></div>') + '<div><span>' + icon('activity', 'icon-sm') + 'Самооценка</span><b>' + (s.well && s.well.readiness != null ? s.well.readiness + ' / 10' : '—') + '</b></div>' + (hiddenField('srpe') ? '' : '<div><span>' + icon('chart', 'icon-sm') + 'ACWR</span><b>' + (s.acwr == null ? '—' : num(s.acwr, 2)) + '</b></div>') + '</div>' + bandLine(a, idx)
+            : '<div class="kv"><div><span>' + icon('sleep', 'icon-sm') + 'Сон</span><b>' + D.fmtHours(s.sleep) + '</b></div><div><span>' + icon('heart', 'icon-sm') + 'HRV</span><b>' + (s.hrv == null ? '—' : num(s.hrv) + ' мс') + '</b></div><div><span>' + icon('activity', 'icon-sm') + 'Пульс покоя</span><b>' + (s.rhr == null ? '—' : s.rhr + ' уд/мин') + '</b></div><div><span>' + icon('load', 'icon-sm') + 'ACWR</span><b>' + (s.acwr == null ? '—' : num(s.acwr, 2)) + '</b></div></div>') + (onServer() ? SRV.clearanceHtml(a) : '') +
+          '<div><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><div><b style="font-size:14.5px">Утренний чек-ин</b><p class="muted" style="margin:2px 0 0;font-size:13px">Самочувствие, сон и вчерашняя тренировка — обновляет прогноз модели. Не является психологической диагностикой.</p></div><span style="display:flex;gap:8px;flex-wrap:wrap">' + (isPilot() && cryptoReady() ? '<button class="btn btn-ghost btn-sm" type="button" data-action="athlete-link" data-id="' + a.id + '">' + icon('link', 'icon-sm') + 'Ссылка для телефона</button>' : '') + (onServer() ? SRV.phoneButton(a) : '') + '<button class="btn btn-primary btn-sm" type="button" data-action="checkin" data-id="' + a.id + '">' + icon('brain', 'icon-sm') + (isPilot() ? 'Внести за спортсмена' : 'Пройти чек-ин') + '</button></span></div>' +
           '<div class="journal" style="margin-top:10px"><b style="font-size:13.5px;display:block;margin-bottom:4px">Последние наблюдения</b>' + (obs || '<p class="muted" style="margin:6px 0 0;font-size:13.5px">Чек-ин ещё не заполнен.</p>') + '</div></div>' +
         '</div></section>' +
       '</div>' +
@@ -1332,9 +1473,9 @@
             lineChart({ labels: days.map(function (d) { return d.date; }), label: 'Самооценка готовности за 30 дней', series: [{ name: 'Готовность, 0–10', color: 'var(--s1)', values: days.map(function (d) { return d.well && d.well.readiness != null ? d.well.readiness : null; }), area: true }], height: 200, min: 0, max: 10 }) + '</div></section>'
           : '<section class="panel"><div class="panel-head"><div><h2>HRV и личная норма</h2><p>30 дней · ночной rMSSD, мс</p></div></div><div class="panel-body">' +
             lineChart({ labels: days.map(function (d) { return d.date; }), label: 'HRV и личная норма', series: [{ name: 'HRV', color: 'var(--s1)', values: days.map(function (d) { return d.hrv; }), area: true, unit: ' мс' }, { name: 'Личная норма', color: 'var(--muted)', values: days.map(function (d) { return d.hrvBase; }), dash: true, unit: ' мс' }], height: 200 }) + '</div></section>') +
-        '<section class="panel"><div class="panel-head"><div><h2>Сон и нагрузка</h2><p>30 дней. Пустой столбец — день отдыха</p></div></div><div class="panel-body stack-charts">' +
+        '<section class="panel"><div class="panel-head"><div><h2>' + (hiddenField('srpe') ? 'Сон</h2><p>30 дней</p>' : 'Сон и нагрузка</h2><p>30 дней. Пустой столбец — день отдыха</p>') + '</div></div><div class="panel-body stack-charts">' +
           '<div><h3 class="chart-title">Сон, часов</h3>' + lineChart({ labels: days.map(function (d) { return d.date; }), label: 'Сон за 30 дней, часов', series: [{ name: 'Сон', color: 'var(--s2)', values: days.map(function (d) { return d.sleep; }), dec: 1, unit: ' ч' }], height: 130, legend: false, min: Math.max(0, Math.floor(Math.min.apply(null, days.map(function (d) { return d.sleep == null ? 99 : d.sleep; }).concat([6])) - 1)), max: Math.ceil(Math.max.apply(null, days.map(function (d) { return d.sleep == null ? 0 : d.sleep; }).concat([9])) + 0.5) }) + '</div>' +
-          '<div><h3 class="chart-title">Нагрузка, у.е. (sRPE)</h3>' + barChart({ labels: days.map(function (d) { return d.date; }), label: 'Тренировочная нагрузка за 30 дней', values: days.map(function (d) { return d.load == null ? null : Math.round(d.load); }), color: 'var(--s1)', restColor: 'color-mix(in srgb, var(--s1) 55%, var(--panel))', unit: ' у.е.', height: 130 }) + '</div>' +
+          (hiddenField('srpe') ? '' : '<div><h3 class="chart-title">Нагрузка, у.е. (sRPE)</h3>' + barChart({ labels: days.map(function (d) { return d.date; }), label: 'Тренировочная нагрузка за 30 дней', values: days.map(function (d) { return d.load == null ? null : Math.round(d.load); }), color: 'var(--s1)', restColor: 'color-mix(in srgb, var(--s1) 55%, var(--panel))', unit: ' у.е.', height: 130 }) + '</div>') +
         '</div></section>' +
       '</div>' +
       (isPilot() ? journalHtml(a) : '') +
@@ -1355,7 +1496,7 @@
     var kinds = [['hr', 'heart', 'Пульс', '90 секунд в покое', 'уд/мин'], ['spo2', 'wave', 'SpO2', '70 секунд, рука неподвижно', '%'], ['ecg', 'activity', 'ЭКГ и HRV', '~40 секунд: палец другой руки на металле браслета', 'мс']];
     var saveBox = isPilot()
       ? '<div class="band-save"><span class="label">Сохранять замеры в профиль</span>' + athleteSelect('band-athlete', state.bandAthlete || (model.athletes[0] && model.athletes[0].id), 'Спортсмен для замеров браслета') + '</div>'
-      : '<p class="muted" style="margin:0;font-size:13px">В демо-кабинете замеры не сохраняются. Создайте «Мою команду» в настройках, чтобы записывать их в профиль спортсмена.</p>';
+      : '<p class="muted" style="margin:0;font-size:13px">В демо-кабинете замеры не сохраняются. ' + where('Создайте «Мою команду» в настройках', 'Откройте свою команду') + ', чтобы записывать их в профиль спортсмена.</p>';
     return pageHead('band') +
       (ok ? '' : '<div class="note warn" style="margin-bottom:16px">' + icon('alert', 'icon-sm') + '<span>Этот браузер не умеет работать с Bluetooth. Откройте кабинет в <b>Chrome</b> или <b>Edge</b> на компьютере или Android-телефоне. На iPhone браслет подключается через приложение AI Sports.</span></div>') +
       '<div id="band-root" class="grid g-main-r" style="align-items:start">' +
@@ -1763,7 +1904,7 @@
     var counts = { all: recs.length, pending: 0, accepted: 0, declined: 0 };
     recs.forEach(function (r) { counts[r.status]++; });
     var shown = recs.filter(function (r) { return f === 'all' || r.status === f; });
-    var journal = Object.keys(state.decisions).map(function (id) { var d = state.decisions[id]; return { id: id, d: d, r: recs.filter(function (x) { return x.id === id; })[0] }; })
+    var journal = Object.keys(decisions()).map(function (id) { var d = decisions()[id]; return { id: id, d: d, r: recs.filter(function (x) { return x.id === id; })[0] }; })
       .filter(function (x) { return x.r; }).sort(function (p, q) { return q.d.ts - p.d.ts; });
     var seg = '<div class="seg" role="group" aria-label="Фильтр рекомендаций">' + [['all', 'Все'], ['pending', 'Ожидают'], ['accepted', 'Согласованы'], ['declined', 'Отклонены']].map(function (x) { return '<button type="button" data-recf="' + x[0] + '" aria-pressed="' + (f === x[0]) + '">' + x[1] + ' <span class="muted num">' + counts[x[0]] + '</span></button>'; }).join('') + '</div>';
     return pageHead('recommendations') +
@@ -1774,7 +1915,7 @@
           '<div class="panel-foot"><span>' + icon('shield', 'icon-sm') + (isPilot() ? ' Рекомендации формируются по данным команды и прогнозам моделей.' : ' Рекомендации демонстрационные.') + ' Медицинские назначения и допуск к тренировкам остаются за врачом.</span></div></section>' +
         '<section class="panel"><div class="panel-body" style="display:flex;flex-direction:column;gap:12px"><h2 class="panel-title">Решение принимает специалист</h2>' +
           '<p class="muted" style="margin:0;font-size:13.5px">Каждое решение сохраняется в журнале. Рекомендации не применяются автоматически и не заменяют очную оценку. Рекомендации по лечению и медикаментам система не формирует.</p>' +
-          '<div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px"><b>Журнал решений</b>' + (journal.length ? '<button class="btn btn-quiet btn-sm" type="button" data-action="clear-journal">Очистить</button>' : '') + '</div>' +
+          '<div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px"><b>Журнал решений</b>' + (journal.length && !onServer() ? '<button class="btn btn-quiet btn-sm" type="button" data-action="clear-journal">Очистить</button>' : '') + '</div>' +
           '<div class="journal">' + (journal.map(function (x) { return '<div class="journal-row"><span class="dot" style="background:' + (x.d.status === 'accepted' ? 'var(--mint)' : 'var(--faint)') + '"></span><div><b>' + (x.d.status === 'accepted' ? 'Согласовано' : 'Отклонено') + ': ' + esc(x.r.title) + '</b><span>' + (x.r.a ? esc(x.r.a.short) : 'Команда') + ' · ' + esc(x.d.by) + ' · ' + fmtTime.format(new Date(x.d.ts)) + '</span></div></div>'; }).join('') || '<p class="muted" style="margin:0;font-size:13.5px">Пока нет решений по рекомендациям.</p>') + '</div>' +
         '</div></section>' +
       '</div>' + footerStrip();
@@ -1786,10 +1927,15 @@
     risk: { title: 'Риски и прогнозы моделей', ic: 'shield', desc: 'Риск травмы на 7 дней, прогноз готовности на завтра, главный фактор риска и ранние сигналы.' },
     pilot: { title: 'Результаты пилота', ic: 'chart', desc: 'Средние показатели команды по дням за 30 дней — для отслеживания динамики пилота.' }
   };
+  function reportKeys() { return Object.keys(REPORTS).filter(function (k) { return k !== 'risk' || can('risk'); }); }
   function reportRows(type) {
+    var rows = reportRowsAll(type), i = can('risk') ? -1 : rows[0].findIndex(function (h) { return /^Риск травмы/.test(h); });
+    return i < 0 ? rows : rows.map(function (r) { return r.filter(function (_, k) { return k !== i; }); });   // психологу — без риска травмы
+  }
+  function reportRowsAll(type) {
     var t = team();
     if (type === 'team') {
-      return [['Спортсмен', 'Позиция', 'Номер', 'Готовность', 'Восстановление', 'Риск травмы 7 дн., %', 'Сон, ч', 'HRV, мс', 'Статус']].concat(sortRows(t.list, { key: 'risk', dir: 'desc' }).map(function (x) {
+      return [['Спортсмен', 'Позиция', 'Номер', 'Готовность', 'Восстановление', 'Риск травмы 7 дн., %', 'Сон, ч', 'HRV, мс', 'Статус']].concat(sortRows(t.list, can('risk') ? { key: 'risk', dir: 'desc' } : { key: 'readiness', dir: 'asc' }).map(function (x) {
         return [x.a.short, x.a.posName, x.a.num, x.s.readiness, x.s.recovery, x.s.risk, x.s.sleep == null ? '' : D.round(x.s.sleep, 1), x.s.hrv, STATUS[x.s.status][1]];
       }));
     }
@@ -1800,25 +1946,13 @@
       }));
     }
     var labels = t.labels(30), r = t.series('readiness', 30), v = t.series('recovery', 30), k = t.series('risk', 30);
-    return [['Дата', 'Готовность (ср.)', 'Восстановление (ср.)', 'Риск травмы 7 дн. (ср.), %']].concat(labels.map(function (d, i) { return [d.toISOString().slice(0, 10), r[i], v[i], k[i]]; }));
+    return [['Дата', 'Готовность (ср.)', 'Восстановление (ср.)', 'Риск травмы 7 дн. (ср.), %']].concat(labels.map(function (d, i) { return [model.isoOf(d), r[i], v[i], k[i]]; }));   // местная дата: в Казахстане по UTC это был бы вчерашний день
   }
   function downloadReport(type) {
     var rows = reportRows(type);
-    var meta = [['AI Sports Precision Medicine — ' + REPORTS[type].title], [(isPilot() ? pilot.team.name : 'Демо-команда') + ' · срез ' + asOfDate().toISOString().slice(0, 10)], ['Вымышленные данные. Прогнозы моделей не являются медицинскими заключениями.'], []];
-    function cell(c) {
-      if (c == null) return '';
-      var s = typeof c === 'number' ? String(c).replace('.', ',') : String(c);
-      return /[;"\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
-    }
-    var csv = meta.concat(rows).map(function (r) { return r.map(cell).join(';'); }).join('\r\n');
-    var blob = new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' });
-    var url = URL.createObjectURL(blob);
-    var a = document.createElement('a');
-    a.href = url;
-    a.download = 'ai-sports_' + type + '_' + asOfDate().toISOString().slice(0, 10) + '.csv';
-    document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
-    logEvent('report', 'Сформирован отчёт «' + REPORTS[type].title + '»');
+    var meta = [['AI Sports Precision Medicine — ' + REPORTS[type].title], [(isPilot() ? pilot.team.name : 'Демо-команда') + ' · срез ' + todayISO()], [(isPilot() ? '' : 'Вымышленные данные. ') + 'Прогнозы моделей не являются медицинскими заключениями.'], []];
+    saveCSV(meta.concat(rows), 'ai-sports_' + type + '_' + todayISO() + '.csv');
+    logReport(type, 'Сформирован отчёт «' + REPORTS[type].title + '»');
     toast('Отчёт «' + REPORTS[type].title + '» скачан');
   }
   /* ----- PDF-отчёт: таблица рисуется на canvas (кириллица — шрифтами системы), страницы A4 упаковываются в PDF без библиотек ----- */
@@ -1893,8 +2027,9 @@
       var c = cv.getContext('2d'); c.scale(S, S);
       c.fillStyle = '#ffffff'; c.fillRect(0, 0, W, H);
       // шапка
-      c.fillStyle = '#f2873d'; c.fillRect(M, M - 2, 22, 22);
-      c.strokeStyle = '#2a1606'; c.lineWidth = 1.6; c.lineJoin = 'round'; c.lineCap = 'round';
+      var lg = c.createLinearGradient(M, M - 2, M + 22, M + 20); lg.addColorStop(0.14, '#1f35c8'); lg.addColorStop(0.86, '#49e0be');
+      c.fillStyle = lg; c.fillRect(M, M - 2, 22, 22);
+      c.strokeStyle = '#ffffff'; c.lineWidth = 1.6; c.lineJoin = 'round'; c.lineCap = 'round';
       c.beginPath(); c.moveTo(M + 4, M + 10); c.lineTo(M + 8, M + 10); c.lineTo(M + 10, M + 5); c.lineTo(M + 13, M + 15); c.lineTo(M + 15.5, M + 8); c.lineTo(M + 18, M + 10); c.stroke();
       c.fillStyle = '#1d1b17'; c.font = f(10.5, 700); c.textBaseline = 'middle'; c.fillText('AI Sports', M + 30, M + 4);
       c.fillStyle = '#736b60'; c.font = f(8); c.fillText('Precision Medicine', M + 30, M + 15);
@@ -1943,37 +2078,43 @@
     var go = function () {
       var canv = renderReportPages(R.title, sub, rows);
       Promise.all(canv.map(function (cv) {
-        return new Promise(function (res) { cv.toBlob(function (b) { b.arrayBuffer().then(function (ab) { res({ bytes: new Uint8Array(ab), w: cv.width, h: cv.height }); }); }, 'image/jpeg', 0.92); });
+        return new Promise(function (res, rej) {
+          cv.toBlob(function (b) {
+            if (!b) { rej(new Error('canvas')); return; }
+            b.arrayBuffer().then(function (ab) { var p = { bytes: new Uint8Array(ab), w: cv.width, h: cv.height }; cv.width = cv.height = 0; res(p); }, rej);   // память страницы освобождаем сразу
+          }, 'image/jpeg', 0.92);
+        });
       })).then(function (pages) {
         var blob = pdfFromJpegs(pages), url = URL.createObjectURL(blob), a = document.createElement('a');
-        a.href = url; a.download = 'ai-sports_' + type + '_' + asOfDate().toISOString().slice(0, 10) + '.pdf';
+        a.href = url; a.download = 'ai-sports_' + type + '_' + todayISO() + '.pdf';
         document.body.appendChild(a); a.click(); a.remove();
         setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
-        logEvent('report', 'Сформирован PDF-отчёт «' + R.title + '»');
+        logReport(type, 'Сформирован PDF-отчёт «' + R.title + '»');
         toast('PDF «' + R.title + '» скачан');
-      });
+      }).catch(function () { toast('Не удалось собрать PDF — скачайте отчёт в CSV'); });
     };
     (document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve()).then(go);
   }
   RENDER.reports = function () {
-    return pageHead('reports') + '<div class="grid g-3">' + Object.keys(REPORTS).map(function (k) {
+    return pageHead('reports') + '<div class="grid g-3">' + reportKeys().map(function (k) {
       var R = REPORTS[k], rows = reportRows(k);
       var head = rows[0].slice(0, 3), body = rows.slice(1, 4).map(function (r) { return r.slice(0, 3); });
       return '<article class="panel report-card"><span class="ri">' + icon(R.ic) + '</span><span class="report-meta">CSV и PDF · ' + (rows.length - 1) + ' ' + plural(rows.length - 1, 'строка', 'строки', 'строк') + ' · ' + rows[0].length + ' ' + plural(rows[0].length, 'колонка', 'колонки', 'колонок') + '</span><h2 class="h3">' + R.title + '</h2><p>' + R.desc + '</p>' +
         '<div class="report-preview" aria-label="Предпросмотр"><table><thead><tr>' + head.map(function (h) { return '<th>' + esc(h) + '</th>'; }).join('') + '</tr></thead><tbody>' + body.map(function (r) { return '<tr>' + r.map(function (c) { return '<td>' + esc(c) + '</td>'; }).join('') + '</tr>'; }).join('') + '</tbody></table></div>' +
         '<div class="report-actions"><button class="btn btn-ghost" type="button" data-download="' + k + '">' + icon('download', 'icon-sm') + 'CSV для Excel</button><button class="btn btn-ghost" type="button" data-pdf="' + k + '">' + icon('file', 'icon-sm') + 'PDF</button></div></article>';
     }).join('') + '</div>' +
-      '<div class="note">' + icon('info', 'icon-sm') + '<span>Файлы формируются прямо в браузере и не отправляются на сервер. CSV открывается в Excel без настройки (UTF-8, разделитель «;»), PDF — формат A4, готов к печати и отправке.</span></div>' + footerStrip();
+      '<div class="note">' + icon('info', 'icon-sm') + '<span>Файлы формируются прямо в браузере' + (onServer() ? ', выгрузка отмечается в журнале аудита' : ' и не отправляются на сервер') + '. CSV открывается в Excel без настройки (UTF-8, разделитель «;»), PDF — формат A4, готов к печати и отправке.</span></div>' + footerStrip();
   };
 
   /* ---------- Settings ---------- */
   RENDER.settings = function () {
     var themeSeg = '<div class="seg" role="group" aria-label="Тема">' + [['light', 'Светлая'], ['dark', 'Тёмная'], ['system', 'Как в системе']].map(function (x) { return '<button type="button" data-theme-set="' + x[0] + '" aria-pressed="' + (state.theme === x[0]) + '">' + x[1] + '</button>'; }).join('') + '</div>';
-    var roleSeg = '<div class="seg" role="group" aria-label="Роль">' + Object.keys(ROLES).map(function (k) { return '<button type="button" data-role-set="' + k + '" aria-pressed="' + (state.role === k) + '">' + ROLES[k].title + '</button>'; }).join('') + '</div>';
+    var roleSeg = '<div class="seg" role="group" aria-label="Роль">' + (onServer() ? SRV.roles() : Object.keys(ROLES)).map(function (k) { return '<button type="button" data-role-set="' + k + '" aria-pressed="' + (state.role === k) + '">' + ROLES[k].title + '</button>'; }).join('') + '</div>';
     var sources = [['G', 'Garmin', 'Health API · сон, HRV, нагрузка'], ['AH', 'Apple Health', 'HealthKit через приложение спортсмена'], ['P', 'Polar', 'AccessLink · тренировки и пульс'], ['O', 'Oura Ring', 'Сон и восстановление'], ['W', 'Whoop', 'Восстановление и нагрузка'], ['Lab', 'Лабораторная система', 'Импорт результатов анализов']];
     var M = [['Готовность и восстановление', 'y', 'y', 'y', 'n'], ['Данные носимых устройств', 'y', 'y', 'y', 'n'], ['Лабораторные анализы', 'y', 'n', 'n', 'n'], ['Журнал травм и болезней', 'y', 'p', 'n', 'n'], ['Ответы чек-ина (детально)', 'n', 'n', 'y', 'n'], ['Статус чек-ина (обобщённо)', 'y', 'p', 'y', 'n'], ['Пользователи, согласия, аудит', 'n', 'n', 'n', 'y']];
+    if (onServer()) M = [['Готовность, сон, усталость, боль', 'y', 'y', 'y', 'n'], ['Нагрузка и риск травмы', 'y', 'y', 'n', 'n'], ['Замеры браслета', 'y', 'y', 'y', 'n'], ['Индексы риска болезней по ЭКГ', 'y', 'n', 'n', 'n'], ['Ответы о настроении и стрессе', 'n', 'n', 'y', 'n'], ['Заметка спортсмена', 'y', 'n', 'y', 'n'], ['Обобщённый статус чек-ина', 'y', 'p', 'y', 'n'], ['Решение на день', 'y', 'y', 'n', 'n'], ['Сотрудники, согласия, журнал', 'n', 'n', 'n', 'y']];
     function cell(v) { return v === 'y' ? '<td class="y">' + icon('check', 'icon-sm') + '<span class="sr-only">Да</span></td>' : v === 'p' ? '<td class="p">с согласия</td>' : '<td class="n">—<span class="sr-only">Нет</span></td>'; }
-    var wsPanel = '<section class="panel"><div class="panel-head"><div><h2>Моя команда</h2><p>' + (pilot ? '«' + esc(pilot.team.name) + '» · данные хранятся только на этом устройстве' : 'Рабочее пространство пилота для реальной команды') + '</p></div>' + (pilot ? '<span class="badge ice plain">' + icon('users', 'icon-sm') + (isPilot() ? 'Активно' : 'Создано') + '</span>' : '') + '</div><div class="panel-body">' +
+    var wsPanel = SERVER ? SRV.teamPanel() : '<section class="panel"><div class="panel-head"><div><h2>Моя команда</h2><p>' + (pilot ? '«' + esc(pilot.team.name) + '» · данные хранятся только на этом устройстве' : 'Рабочее пространство пилота для реальной команды') + '</p></div>' + (pilot ? '<span class="badge ice plain">' + icon('users', 'icon-sm') + (isPilot() ? 'Активно' : 'Создано') + '</span>' : '') + '</div><div class="panel-body">' +
       (pilot
         ? '<div class="kv" style="margin-bottom:14px"><div><span>Спортсменов</span><b>' + pilot.athletes.length + '</b></div><div><span>Записей</span><b>' + num(pilotRecordCount()) + '</b></div></div>' +
           '<div style="display:flex;flex-wrap:wrap;gap:8px">' +
@@ -1998,7 +2139,7 @@
           '<div class="setting"><div><b>' + (isPilot() ? 'Ваша роль' : 'Роль в демо') + '</b><span class="d">' + (isPilot() ? 'Определяет, какие данные видны, — по матрице доступа' : 'Меняет, какие данные видны — как в реальной матрице доступа') + '</span></div>' + roleSeg + '</div>' +
           '<div class="setting"><div><b>Язык интерфейса</b><span class="d">Русский · казахский запланирован для пилота</span></div><div class="seg" role="group" aria-label="Язык"><button type="button" aria-pressed="true">Русский</button><button type="button" disabled aria-pressed="false" title="Скоро">Қазақша · скоро</button></div></div>' +
           (isPilot()
-            ? '<div class="setting"><div><b>Режим данных</b><span class="d">Реальная команда «' + esc(pilot.team.name) + '» · данные только на этом устройстве</span></div><span class="badge ok">Пилот</span></div>'
+            ? '<div class="setting"><div><b>Режим данных</b><span class="d">Реальная команда «' + esc(pilot.team.name) + '» · данные ' + where('только на этом устройстве', 'на сервере') + '</span></div><span class="badge ok">' + where('Пилот', 'Команда') + '</span></div>'
             : '<div class="setting"><div><b>Режим данных</b><span class="d">Только демонстрационные данные, без реальных людей</span></div><span class="badge info">Демо</span></div>') +
           (isPilot() ? '' : '<div class="setting"><div><b>Сбросить демо-данные</b><span class="d">Удалить добавленных спортсменов, чек-ины, решения и настройки в этом браузере</span></div><button class="btn btn-danger btn-sm" type="button" data-action="reset">' + icon('refresh', 'icon-sm') + 'Сбросить</button></div>') +
         '</div></section>' +
@@ -2008,7 +2149,7 @@
             '<div class="source"><span class="si">E5</span><span class="grow"><b>Браслет E500</b><span>Раздел «Браслет»: замеры, ЭКГ и HRV, история за 3 дня · Chrome или Edge</span></span><span class="badge ok">Активно</span></div>' +
             sources.map(function (s) { return '<div class="source"><span class="si">' + s[0] + '</span><span class="grow"><b>' + s[1] + '</b><span>' + s[2] + '</span></span><span class="badge mute">Не подключено</span></div>'; }).join('') +
             '<a class="btn btn-ghost btn-sm" style="margin-top:14px" href="mailto:' + EMAIL + '?subject=' + encodeURIComponent('Интеграция источника данных — AI Sports') + '">' + icon('mail', 'icon-sm') + 'Обсудить интеграцию</a></div></section>' +
-          '<section class="panel"><div class="panel-head"><div><h2>Матрица доступа</h2><p>Каждая роль видит только нужную ей категорию данных</p></div></div><div class="panel-body table-wrap"><table class="access-table"><thead><tr><th scope="col">Данные</th><th scope="col">Врач</th><th scope="col">Тренер</th><th scope="col">Психолог</th><th scope="col">Админ</th></tr></thead><tbody>' +
+          '<section class="panel"><div class="panel-head"><div><h2>Матрица доступа</h2><p>Каждая роль видит только нужную ей категорию данных</p></div></div><div class="panel-body table-wrap"><table class="access-table" tabindex="0" aria-label="Матрица доступа по ролям"><thead><tr><th scope="col">Данные</th><th scope="col">Врач</th><th scope="col">Тренер</th><th scope="col">Психолог</th><th scope="col">Админ</th></tr></thead><tbody>' +
             M.map(function (r) { return '<tr><td>' + r[0] + '</td>' + cell(r[1]) + cell(r[2]) + cell(r[3]) + cell(r[4]) + '</tr>'; }).join('') + '</tbody></table></div></section>' +
         '</div>' +
       '</div>' + footerStrip();
@@ -2070,14 +2211,15 @@
       ['Откуда данные в кабинете?', 'Это демонстрационный состав из 24 вымышленных спортсменов. Измерения сгенерированы, а риск травмы и прогноз готовности рассчитывают настоящие обученные модели прямо в браузере. Свои данные можно проверить в разделе «Модели ИИ» → «Проверить на своих данных».'],
       ['Что значит «Риск травмы · 7 дн.»?', 'Оценка вероятности травмы в ближайшую неделю по модели, обученной на открытых данных 74 спортсменов. Рядом — кратность к среднему уровню (например, ×1,6). Это повод для внимания специалиста, а не диагноз.'],
       ['Как работает планировщик нагрузки?', 'В разделе «AI-аналитика» задайте нагрузку и интенсивность на ближайшие 3 дня — модель пересчитает риск травмы и сравнит с обычным режимом.'],
-      ['Почему я не вижу анализы?', 'Лабораторные показатели — медицинская тайна и доступны роли «Спортивный врач». Смените роль в меню профиля справа вверху или в настройках.'],
-      ['Как вести реальную команду, а не демо?', 'Нажмите на карточку команды слева вверху и создайте «Мою команду»: реальный состав, утренние чек-ины, нагрузка дня и импорт истории из CSV. Все данные хранятся только на этом устройстве — настройте зашифрованную резервную копию в настройках.'],
-      ['Как спортсмены заполняют чек-ин с телефона?', 'В карточке «Цифровой двойник» нажмите «Ссылка для телефона» (или «Ссылки на чек-ин» в настройках — сразу для всей команды) и отправьте спортсмену ссылку или QR-код лично. Спортсмен отвечает за минуту без регистрации; ответ шифруется и приходит вам ссылкой в мессенджере — откройте её на этом устройстве или вставьте пачку ответов во «Входящие чек-ины». Если ссылка попала не тому человеку — смените ключ ссылок: все старые ссылки перестанут работать.'],
-      ['Как перенести данные на другое устройство?', 'Настройки → Моя команда → «Резервная копия»: задайте пароль и скачайте зашифрованный файл. На новом устройстве откройте кабинет, нажмите «Создать «Мою команду»» → «У меня есть резервная копия» и выберите файл. Ссылки спортсменов продолжат работать.'],
-      ['Что умеет администратор?', 'Роль «Администратор» управляет пользователями и их ролями, согласиями спортсменов и видит журнал аудита, но не имеет доступа к медицинским данным. Переключитесь на неё в меню профиля и откройте раздел «Администрирование».'],
+      ['Почему я не вижу анализы?', where('Лабораторные показатели — медицинская тайна и доступны роли «Спортивный врач». Смените роль в меню профиля справа вверху или в настройках.', 'Лабораторные показатели — медицинская тайна, их видит только спортивный врач. Роли назначает администратор команды; если у вас их несколько, переключиться можно в меню профиля справа вверху.')],
+      ['Как вести реальную команду, а не демо?', where('Нажмите на карточку команды слева вверху и создайте «Мою команду»: реальный состав, утренние чек-ины, нагрузка дня и импорт истории из CSV. Все данные хранятся только на этом устройстве — настройте зашифрованную резервную копию в настройках.', 'Войдите по почте и паролю: доступ открывает администратор вашей команды. В ней — реальный состав, утренние чек-ины, нагрузка дня и импорт истории из CSV. Данные хранятся на сервере, каждый сотрудник видит только своё. Переключаться между командой и демо можно карточкой слева вверху.')],
+      ['Как спортсмены заполняют чек-ин с телефона?', 'В карточке «Цифровой двойник» нажмите «Ссылка для телефона» (или «Ссылки на чек-ин» в настройках — сразу для всей команды) и отправьте спортсмену ссылку или QR-код лично. Спортсмен отвечает за минуту без регистрации' + where('; ответ шифруется и приходит вам ссылкой в мессенджере — откройте её на этом устройстве или вставьте пачку ответов во «Входящие чек-ины». Если ссылка попала не тому человеку — смените ключ ссылок: все старые ссылки перестанут работать.', ', и ответ сразу появляется в кабинете. Если интернета нет, ответ подождёт в телефоне и отправится позже. Если ссылка попала не тому человеку, администратор может сменить ключ ссылок: все старые ссылки перестанут работать.')],
+      ['Как перенести данные на другое устройство?', where('Настройки → Моя команда → «Резервная копия»: задайте пароль и скачайте зашифрованный файл. На новом устройстве откройте кабинет, нажмите «Создать «Мою команду»» → «У меня есть резервная копия» и выберите файл. Ссылки спортсменов продолжат работать.', 'Переносить ничего не нужно: войдите на другом устройстве по своей почте и паролю. Команду, которая раньше велась в браузере, переносит администратор или врач: Настройки → Моя команда → «Перенести команду из браузера».')],
+      SERVER && ['Как сменить пароль или войти, если он забыт?', 'Сменить пароль можно в меню профиля справа вверху. Если пароль забыт, попросите администратора команды прислать личную ссылку: по ней вы зададите новый.'],
+      ['Что умеет администратор?', where('Роль «Администратор» управляет пользователями и их ролями, согласиями спортсменов и видит журнал аудита, но не имеет доступа к медицинским данным. Переключитесь на неё в меню профиля и откройте раздел «Администрирование».', 'Добавляет сотрудников, назначает роли и закрывает доступ, отмечает согласия спортсменов, меняет ключ ссылок и видит журнал аудита. Показателей здоровья администратор не видит. Эту роль назначает другой администратор команды.')],
       ['Где хранятся мои действия в демо?', 'Добавленные спортсмены, чек-ины, решения и настройки сохраняются только в вашем браузере (localStorage) и никуда не отправляются. Их можно удалить в настройках кнопкой «Сбросить».'],
       ['Как выгрузить отчёт?', 'Нажмите «Создать отчёт» в любом разделе или откройте раздел «Отчёты». Файл CSV формируется прямо в браузере и открывается в Excel.']
-    ];
+    ].filter(Boolean);
     return pageHead('help') +
       '<div class="grid g-main" style="align-items:start">' +
         '<section class="panel"><div class="panel-head"><div><h2>Частые вопросы</h2></div></div><div class="panel-body faq-app">' +
@@ -2100,6 +2242,7 @@
   function todayISO() { return model.isoOf(asOfDate()); }
 
   function workspacePopover(btn) {
+    if (SERVER) { openPopover(btn, SRV.workspaceMenu(), { alignLeft: true }); return; }
     var html = '<h3>Рабочее пространство</h3>' +
       '<button class="menu-item" type="button" role="menuitemradio" aria-checked="' + (!isPilot()) + '" data-ws="demo"><span class="ws-ic">' + icon('spark', 'icon-sm') + '</span><span><b style="font-weight:600">Демо-команда</b><span class="sub">24 вымышленных спортсмена</span></span>' + (!isPilot() ? icon('check', 'icon-sm tick') : '') + '</button>' +
       (pilot ?
@@ -2143,6 +2286,17 @@
     });
     return { list: out.slice(0, 60), errs: errs };
   }
+  /* Новые спортсмены из списка: номера без повторов, не больше 60 в команде */
+  function rosterAthletes(list, have) {
+    var used = {}, stamp = Date.now().toString(36);
+    have.forEach(function (a) { used[a.num] = 1; });
+    return list.slice(0, Math.max(0, 60 - have.length)).map(function (x, i) {
+      var num = x.num;
+      if (num == null || used[num]) { num = 1; while (used[num]) num++; }
+      used[num] = 1;
+      return { id: 'p' + stamp + i.toString(36) + Math.random().toString(36).slice(2, 5), name: x.name, pos: x.pos, num: num };
+    });
+  }
   function setupPilotModal() {
     openModal('<div class="modal-head"><span class="mi" style="background:var(--ice-soft);color:var(--ice)">' + icon('users') + '</span><div><h2 id="modal-title">Моя команда</h2><p>Рабочее пространство пилота. Все данные остаются на этом устройстве.</p></div></div>' +
       '<form class="modal-body" id="pw-form" novalidate>' +
@@ -2165,13 +2319,7 @@
           var r = parseRoster(m.querySelector('#pw-roster').value);
           if (!r.list.length) { m.querySelector('#pw-roster-err').textContent = 'Добавьте хотя бы одного спортсмена'; ok = false; } else { m.querySelector('#pw-roster-err').textContent = r.errs.length ? 'Пропущены строки: ' + r.errs.slice(0, 3).join(' · ') : ''; }
           if (!ok) return;
-          var used = {};
-          pilot = { v: 1, team: { name: name, sport: m.querySelector('#pw-sport').value, created: Date.now() }, athletes: r.list.map(function (x, i) {
-            var num = x.num;
-            if (num == null || used[num]) { num = 1; while (used[num]) num++; }
-            used[num] = 1;
-            return { id: 'p' + (i + 1).toString(36) + Date.now().toString(36).slice(-4), name: x.name, pos: x.pos, num: num };
-          }), records: {} };
+          pilot = { v: 1, team: { name: name, sport: m.querySelector('#pw-sport').value, created: Date.now() }, athletes: rosterAthletes(r.list, []), records: {} };
           savePilot();
           state.ws = 'pilot'; save();
           logEvent('system', 'Создано рабочее пространство «' + name + '» · ' + pilot.athletes.length + ' спортсменов');
@@ -2192,8 +2340,8 @@
       model.athletes.map(function (a) {
         var r = (pilot.records[a.id] || {})[iso] || {};
         return '<div class="tl-row"><label for="tl-r-' + a.id + '">' + esc(a.short) + '</label>' +
-          '<input class="input" id="tl-r-' + a.id + '" data-tl-rpe="' + a.id + '" type="text" inputmode="numeric" maxlength="2" autocomplete="off" value="' + (r.rpe != null ? r.rpe : '') + '" aria-label="RPE: ' + esc(a.short) + '">' +
-          '<input class="input" data-tl-min="' + a.id + '" type="text" inputmode="numeric" maxlength="3" autocomplete="off" value="' + (r.srpe != null && r.rpe ? Math.round(r.srpe / r.rpe) : (r.srpe === 0 ? 0 : '')) + '" aria-label="Минуты: ' + esc(a.short) + '">' +
+          '<input class="input" id="tl-r-' + a.id + '" data-tl-rpe="' + a.id + '" type="text" inputmode="numeric" maxlength="2" autocomplete="off" placeholder="0–10" value="' + (r.rpe != null ? r.rpe : '') + '" aria-label="RPE: ' + esc(a.short) + '">' +
+          '<input class="input" data-tl-min="' + a.id + '" type="text" inputmode="numeric" maxlength="3" autocomplete="off" placeholder="мин" value="' + (r.srpe != null && r.rpe ? Math.round(r.srpe / r.rpe) : (r.srpe === 0 ? 0 : '')) + '" aria-label="Минуты: ' + esc(a.short) + '">' +
           '<output data-tl-out="' + a.id + '" class="num muted">' + (r.srpe != null ? num(r.srpe) : '—') + '</output></div>';
       }).join('') + '</div>' +
       '<span class="err" id="tl-err" role="alert"></span>' +
@@ -2210,20 +2358,24 @@
         });
         m.querySelector('#tl-form').addEventListener('submit', function (e) {
           e.preventDefault();
-          var saved = 0, err = '';
+          var entries = [], saved = 0, err = '';                                      // сначала проверяем все строки, потом пишем — без половинчатых сохранений
           model.athletes.forEach(function (a) {
-            var rp = m.querySelector('[data-tl-rpe="' + a.id + '"]').value.trim(), mn = m.querySelector('[data-tl-min="' + a.id + '"]').value.trim();
+            var rpEl = m.querySelector('[data-tl-rpe="' + a.id + '"]'), mnEl = m.querySelector('[data-tl-min="' + a.id + '"]'), rp = rpEl.value.trim(), mn = mnEl.value.trim();
             if (rp === '' && mn === '') return;
             var R = Number(rp.replace(',', '.')), M = Number(mn.replace(',', '.'));
-            if (!(R >= 0 && R <= 10) || !(M >= 0 && M <= 600) || rp === '' || mn === '') { err = 'Проверьте строку «' + a.short + '»: RPE 0–10 и минуты 0–600'; return; }
-            var rec = pilotRec(a.id, iso);
-            rec.srpe = Math.round(R * M);
-            rec.rpe = M === 0 ? 0 : R;
-            rec.sessions = M > 0 ? Math.max(1, rec.sessions || 0) : 0;
+            if (!(R >= 0 && R <= 10) || !(M >= 0 && M <= 600) || rp === '' || mn === '') { err = err || 'Проверьте строку «' + a.short + '»: RPE 0–10 и минуты 0–600'; return; }
             saved++;
+            if (rpEl.value === rpEl.defaultValue && mnEl.value === mnEl.defaultValue) return;     // строку не трогали: минуты в форме округлены, запись не портим
+            entries.push([a.id, R, M]);
           });
           if (err) { m.querySelector('#tl-err').textContent = err; return; }
           if (!saved) { m.querySelector('#tl-err').textContent = 'Заполните хотя бы одну строку'; return; }
+          entries.forEach(function (x) {
+            var rec = pilotRec(x[0], iso);
+            rec.srpe = Math.round(x[1] * x[2]);
+            rec.rpe = x[2] === 0 ? 0 : x[1];
+            rec.sessions = x[2] > 0 ? Math.max(1, rec.sessions || 0) : 0;
+          });
           savePilot();
           logEvent('data', 'Внесена нагрузка за ' + iso + ': ' + saved + ' ' + plural(saved, 'спортсмен', 'спортсмена', 'спортсменов'));
           rebuild(); closeModal(); render();
@@ -2236,7 +2388,7 @@
   /* ---------- Импорт истории CSV в «Мою команду» ---------- */
   function importHistoryModal() {
     if (!isPilot()) return;
-    openModal('<div class="modal-head"><span class="mi">' + icon('upload') + '</span><div><h2 id="modal-title">Импорт истории</h2><p>CSV-журнал нагрузки и чек-инов — в профили спортсменов. Обрабатывается только в браузере.</p></div></div>' +
+    openModal('<div class="modal-head"><span class="mi">' + icon('upload') + '</span><div><h2 id="modal-title">Импорт истории</h2><p>CSV-журнал нагрузки и чек-инов — в профили спортсменов. ' + where('Обрабатывается только в браузере.', 'Записи увидит вся команда — каждый в пределах своей роли.') + '</p></div></div>' +
       '<div class="modal-body">' +
       '<div class="note">' + icon('info', 'icon-sm') + '<span>Формат тот же, что в разделе «Модели ИИ» (колонки athlete, date, srpe …). Имена в колонке athlete должны совпадать с именами в составе — несовпавшие можно создать автоматически. Существующие записи за те же даты будут дополнены.</span></div>' +
       '<label class="check"><input type="checkbox" id="ih-create" checked> Создавать спортсменов, которых нет в составе</label>' +
@@ -2287,14 +2439,15 @@
       var d = new Date(dt);
       var iso = d.toISOString().slice(0, 10);
       var rec = pilotRec(a.id, iso), any = false;
-      function setN(key, v, lo, hi) { var x = toNum(v); if (x === x && x >= lo && x <= hi) { rec[key] = x; any = true; } }
+      function setN(key, v, lo, hi) { var x = hiddenField(key) ? NaN : toNum(v); if (x === x && x >= lo && x <= hi) { rec[key] = x; any = true; } }
       setN('srpe', r.srpe, 0, 3000); setN('hi', r.hi_load, 0, 3000);
       setN('sessions', r.sessions, 0, 6); setN('strength', r.strength, 0, 4);
       setN('rpe', r.rpe, 0, 10); setN('readiness', r.readiness, 0, 10);
       setN('fatigue', r.fatigue, 1, 5); setN('soreness', r.soreness, 1, 5);
       setN('sleep_quality', r.sleep_quality, 1, 5); setN('stress', r.stress, 1, 5);
       setN('mood', r.mood, 1, 5); setN('sleep_hours', r.sleep_hours, 0, 16);
-      if (any) { if (!rec.src) rec.src = 'import'; saved++; } else skipped++;
+      if (any) { if (!rec.src) rec.src = 'import'; saved++; }
+      else { skipped++; if (!Object.keys(rec).length) delete pilot.records[a.id][iso]; }   // пустую запись не оставляем
     });
     savePilot();
     return { saved: saved, created: created, skipped: skipped, unmatched: Object.keys(unmatched) };
@@ -2314,13 +2467,40 @@
     el.href = url; el.download = name; document.body.appendChild(el); el.click(); el.remove();
     setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
   }
-  function restoreHtml() {
-    return '<div class="field"><label for="bk-restore-pass">Восстановление из файла</label><input class="input" id="bk-restore-pass" type="password" autocomplete="off" placeholder="Пароль копии, если она зашифрована" style="margin-bottom:8px">' +
+  function restoreHtml(title) {
+    return '<div class="field"><label for="bk-restore-pass">' + (title || 'Восстановление из файла') + '</label><input class="input" id="bk-restore-pass" type="password" autocomplete="off" placeholder="Пароль копии, если она зашифрована" style="margin-bottom:8px">' +
       '<label class="btn btn-ghost btn-block" for="bk-file">' + icon('upload', 'icon-sm') + 'Выбрать файл копии<input type="file" id="bk-file" accept=".json,application/json" class="sr-only"></label></div>' +
       '<div id="bk-out" aria-live="polite"></div>';
   }
   /* Проверка файла копии: только известные поля, допустимые значения, без лишнего */
   var REC_NUM = { srpe: [0, 5000], hi: [0, 5000], sessions: [0, 6], strength: [0, 6], rpe: [0, 10], readiness: [0, 10], fatigue: [1, 5], soreness: [1, 5], sleep_quality: [1, 5], stress: [1, 5], mood: [1, 5], sleep_hours: [0, 16], ci_ts: [0, 1e14], edited: [0, 1] };
+  /* Данные браслета в копии: раньше при восстановлении они терялись целиком */
+  var BAND_NUM = { hr: [20, 250], spo2: [50, 100], hrv: [0, 400], steps: [0, 200000], battery: [0, 100], ts: [0, 1e14] };
+  var BAND_DAY = { steps: [0, 200000], wornHours: [0, 24], restingHr: [20, 250], nightHr: [20, 250], nightSpo2: [50, 100], nightSpo2Min: [50, 100], nightHrvIndex: [0, 400], nightTemp: [10, 50], readAt: [0, 1e14] };
+  var BAND_ECG = { hr: [20, 250], rmssd: [0, 400], sdnn: [0, 400], qt: [0, 1000], qrs: [0, 1000] };
+  var BAND_IDX = { heartRisk: [1, 99], stress: [1, 99], fatigue: [1, 99], myocarditis: [1, 99], chd: [1, 99], atherosclerosis: [1, 99] };
+  function pickNums(src, lim) {
+    var o = {};
+    if (src && typeof src === 'object') Object.keys(lim).forEach(function (k) { var v = src[k]; if (typeof v === 'number' && isFinite(v) && v >= lim[k][0] && v <= lim[k][1]) o[k] = v; });
+    return o;
+  }
+  function sanitizeBand(b, str) {
+    if (!b || typeof b !== 'object') return null;
+    var o = pickNums(b, BAND_NUM), day = pickNums(b.day, BAND_DAY), ecg = pickNums(b.ecg, BAND_ECG);
+    if (Object.keys(day).length) o.day = day;
+    if (ecg.hr != null) {
+      var x = b.ecg.assessment;
+      if (x && typeof x === 'object') {
+        ecg.assessment = pickNums(x, BAND_IDX);
+        ecg.assessment.rhythm = (Array.isArray(x.rhythm) ? x.rhythm : []).slice(0, 32).map(function (r) { return pickNums(r, { code: [11, 99], level: [1, 3] }); }).filter(function (r) { return r.code && r.level; });
+      }
+      o.ecg = ecg;
+    }
+    if (!Object.keys(o).length) return null;
+    if (b.device) o.device = str(b.device, 60);
+    if (b.source === 'E500 Lab') o.source = b.source;
+    return o;
+  }
   function sanitizeBackup(p) {
     if (!p || typeof p !== 'object' || p.app !== 'ai-sports-pilot' || !p.team || typeof p.team !== 'object' || !Array.isArray(p.athletes) || !p.records || typeof p.records !== 'object') return null;
     var str = function (v, n) { return typeof v === 'string' ? v.replace(/[\u0000-\u001f]/g, ' ').slice(0, n) : ''; };
@@ -2341,6 +2521,7 @@
         if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || !src[d] || typeof src[d] !== 'object') return;
         var r = src[d], o = {};
         Object.keys(REC_NUM).forEach(function (k) { var v = r[k]; if (typeof v === 'number' && isFinite(v) && v >= REC_NUM[k][0] && v <= REC_NUM[k][1]) o[k] = v; });
+        var band = sanitizeBand(r.band, str); if (band) o.band = band;
         if (typeof r.note === 'string' && r.note) o.note = str(r.note, 300);
         if (r.src === 'athlete' || r.src === 'import') o.src = r.src;
         if (Object.keys(o).length) out[d] = o;
@@ -2356,11 +2537,14 @@
     var audit = Array.isArray(p.audit) ? p.audit.filter(function (e) { return e && typeof e.ts === 'number' && isFinite(e.ts) && typeof e.text === 'string'; }).slice(0, 1000).map(function (e) { return { ts: e.ts, kind: str(e.kind, 20) || 'system', text: str(e.text, 400), by: str(e.by, 60), role: str(e.role, 60) }; }) : [];
     return { v: 1, team: team, athletes: athletes, records: records, staff: staff, consents: consents, audit: audit, lastBackup: Date.now() };
   }
-  function mountRestore(m) {
+  /* done(payload) — что сделать с проверенной копией; по умолчанию она заменяет «Мою команду» */
+  function mountRestore(m, done) {
     m.querySelector('#bk-file').addEventListener('change', function () {
       var f = this.files && this.files[0], out = m.querySelector('#bk-out');
       if (!f) return;
+      if (f.size > 40 * 1024 * 1024) { out.innerHTML = '<div class="note warn">' + icon('alert', 'icon-sm') + '<span>Файл больше 40 МБ — это не копия AI Sports.</span></div>'; this.value = ''; return; }
       var rd = new FileReader();
+      rd.onerror = function () { out.innerHTML = '<div class="note warn">' + icon('alert', 'icon-sm') + '<span>Не удалось прочитать файл.</span></div>'; };
       rd.onload = function () {
         var obj;
         try { obj = JSON.parse(String(rd.result || '')); } catch (e) { out.innerHTML = '<div class="note warn">' + icon('alert', 'icon-sm') + '<span>Это не файл копии AI Sports.</span></div>'; return; }
@@ -2370,6 +2554,7 @@
             out.innerHTML = '<div class="note warn">' + icon('alert', 'icon-sm') + '<span>Файл не похож на копию «Моей команды» или повреждён.</span></div>';
             return;
           }
+          if (done) { done(payload); return; }
           pilot = payload;
           savePilot();
           state.ws = 'pilot'; save();
@@ -2377,10 +2562,10 @@
           rebuild(); closeModal(); render();
           toast('Данные восстановлены: ' + payload.team.name);
         }
-        if (obj.enc === 'AES-GCM') {
+        if (obj && obj.enc === 'AES-GCM') {
           var pass = m.querySelector('#bk-restore-pass').value;
           if (!pass) { out.innerHTML = '<div class="note warn">' + icon('alert', 'icon-sm') + '<span>Копия зашифрована — введите пароль выше и выберите файл ещё раз.</span></div>'; return; }
-          deriveKey(pass, unb64(obj.salt), ['decrypt']).then(function (key) {
+          Promise.resolve().then(function () { return deriveKey(pass, unb64(obj.salt), ['decrypt']); }).then(function (key) {
             return crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(obj.iv) }, key, unb64(obj.data));
           }).then(function (pt) { apply(JSON.parse(new TextDecoder().decode(pt))); })
             .catch(function () { out.innerHTML = '<div class="note warn">' + icon('alert', 'icon-sm') + '<span>Не удалось расшифровать: проверьте пароль.</span></div>'; });
@@ -2427,7 +2612,7 @@
   }
 
   /* ======================= Журнал записей спортсмена (режим пилота) ======================= */
-  var J_FIELDS = [
+  var J_FIELDS_ALL = [
     // ключ хранения, подпись, мин, макс, перевёрнутая шкала (в хранилище 5 = лучше), подсказка
     ['readiness', 'Готовность', 0, 10, false, '0–10'],
     ['fatigue', 'Усталость', 1, 5, true, '1 нет — 5 сильная'],
@@ -2447,13 +2632,13 @@
     var dates = Object.keys(rec).sort().reverse();
     var shown = dates.slice(0, 60);
     return '<section class="panel"><div class="panel-head"><div><h2>Журнал записей <span class="badge plain mute">' + dates.length + '</span></h2><p>Все данные спортсмена по дням: проверка, исправление и удаление ошибочных записей</p></div>' +
-      '<button class="btn btn-ghost btn-sm" type="button" data-jedit="' + esc(model.isoOf(asOfDate())) + '" data-jid="' + a.id + '">' + icon('plus', 'icon-sm') + 'Добавить день</button></div>' +
-      (shown.length ? '<div class="table-wrap"><table class="table journal-table"><caption class="sr-only">Журнал записей: ' + esc(a.short) + '</caption><thead><tr><th scope="col">Дата</th><th scope="col">Готовность</th><th scope="col">Усталость</th><th scope="col">Боль</th><th scope="col">Сон</th><th scope="col">sRPE</th><th scope="col">Источник</th><th scope="col"><span class="sr-only">Действия</span></th></tr></thead><tbody>' +
+      '<button class="btn btn-ghost btn-sm" type="button" data-jedit="' + esc(model.isoOf(asOfDate())) + '" data-jid="' + a.id + '" data-jadd>' + icon('plus', 'icon-sm') + 'Добавить день</button></div>' +
+      (shown.length ? '<div class="table-wrap"><table class="table journal-table"><caption class="sr-only">Журнал записей: ' + esc(a.short) + '</caption><thead><tr><th scope="col">Дата</th><th scope="col">Готовность</th><th scope="col">Усталость</th><th scope="col">Боль</th><th scope="col">Сон</th>' + (hiddenField('srpe') ? '' : '<th scope="col">sRPE</th>') + '<th scope="col">Источник</th><th scope="col"><span class="sr-only">Действия</span></th></tr></thead><tbody>' +
         shown.map(function (d) {
           var r = rec[d] || {};
           function cell(v, suf) { return v == null ? '<td class="num muted">—</td>' : '<td class="num">' + num(v, v % 1 ? 1 : 0) + (suf || '') + '</td>'; }
           return '<tr tabindex="-1" style="cursor:default"><td class="num"><b>' + fmtFull.format(new Date(d + 'T00:00:00')) + '</b></td>' +
-            cell(r.readiness, '/10') + cell(jShow(J_FIELDS[1], r.fatigue), '/5') + cell(jShow(J_FIELDS[2], r.soreness), '/5') + cell(r.sleep_hours, ' ч') + cell(r.srpe) +
+            cell(r.readiness, '/10') + cell(jShow(J_FIELDS_ALL[1], r.fatigue), '/5') + cell(jShow(J_FIELDS_ALL[2], r.soreness), '/5') + cell(r.sleep_hours, ' ч') + (hiddenField('srpe') ? '' : cell(r.srpe)) +
             '<td><span class="badge plain mute">' + esc((SRC_LABEL[r.src] || 'кабинет') + (r.edited ? ' · правка' : '')) + '</span></td>' +
             '<td class="j-actions"><button class="icon-btn" type="button" data-jedit="' + d + '" data-jid="' + a.id + '" aria-label="Изменить запись за ' + d + '">' + icon('sliders') + '</button>' +
             '<button class="icon-btn" type="button" data-jdel="' + d + '" data-jid="' + a.id + '" aria-label="Удалить запись за ' + d + '">' + icon('trash') + '</button></td></tr>';
@@ -2462,9 +2647,13 @@
       : '<div class="panel-body"><div class="empty">' + icon('file') + 'Записей пока нет. Отправьте спортсмену ссылку на чек-ин или внесите данные сами.</div></div>') +
       '</section>';
   }
-  function journalEditModal(aid, iso) {
+  /* add — «Добавить день»: смена даты открывает запись выбранного дня, а не переносит сегодняшнюю */
+  function journalEditModal(aid, iso, add) {
     var a = byId(aid); if (!a || !isPilot()) return;
     var r = (pilot.records[aid] || {})[iso] || {};
+    // настроение, стресс и комментарий видит только психолог (матрица доступа; на сервере комментарий — и врач); для остальных ролей они сохраняются без показа
+    var J_HIDDEN = { stress: !can('psych'), mood: !can('psych'), note: !can('note') };
+    var J_FIELDS = J_FIELDS_ALL.filter(function (f) { return !J_HIDDEN[f[0]] && !hiddenField(f[0]); });
     openModal('<div class="modal-head"><span class="mi">' + icon('sliders') + '</span><div><h2 id="modal-title">Запись за день</h2><p>' + esc(a.short) + '</p></div></div>' +
       '<form class="modal-body" id="je-form" novalidate>' +
       '<div class="field"><label for="je-date">Дата</label><input class="input" id="je-date" type="date" value="' + esc(iso) + '" max="' + esc(model.isoOf(new Date())) + '"></div>' +
@@ -2472,17 +2661,19 @@
         var v = jShow(f, r[f[0]]);
         return '<div class="field"><label for="je-' + f[0] + '">' + f[1] + '</label><input class="input" id="je-' + f[0] + '" type="text" inputmode="decimal" autocomplete="off" value="' + (v == null ? '' : String(v).replace('.', ',')) + '" placeholder="' + f[5] + '"></div>';
       }).join('') + '</div>' +
-      '<div class="field"><label for="je-note">Комментарий</label><textarea class="textarea" id="je-note" maxlength="300" rows="2">' + esc(r.note || '') + '</textarea></div>' +
+      (J_HIDDEN.note ? '<p class="muted" style="margin:0;font-size:12.5px">' + where('Настроение, стресс и комментарий спортсмена видит только психолог.', 'Настроение и стресс видит только психолог, комментарий спортсмена — психолог и врач.') + '</p>' : '<div class="field"><label for="je-note">Комментарий</label><textarea class="textarea" id="je-note" maxlength="300" rows="2" placeholder="Что важно знать специалисту">' + esc(r.note || '') + '</textarea></div>') +
       '<span class="err" id="je-err" role="alert"></span>' +
-      '<div class="note">' + icon('info', 'icon-sm') + '<span>Пустое поле — значение удаляется. Шкалы показаны так, как их видит спортсмен (для усталости, боли и стресса 5 — сильнее всего).</span></div>' +
+      '<div class="note">' + icon('info', 'icon-sm') + '<span>Пустое поле — значение удаляется. ' + (J_FIELDS.length < J_FIELDS_ALL.length ? 'Поля, которые видят другие специалисты, не меняются. ' : '') + 'Шкалы показаны так, как их видит спортсмен (для усталости, боли и стресса 5 — сильнее всего).</span></div>' +
       '<div class="modal-foot" style="margin-top:4px"><button class="btn btn-ghost" type="button" data-close>Отмена</button><button class="btn btn-primary" type="submit">' + icon('check', 'icon-sm') + 'Сохранить запись</button></div></form>', {
       cls: 'wide',
       mount: function (m) {
+        if (add) m.querySelector('#je-date').addEventListener('change', function () { if (/^\d{4}-\d{2}-\d{2}$/.test(this.value) && this.value !== iso) journalEditModal(aid, this.value, true); });
         m.querySelector('#je-form').addEventListener('submit', function (e) {
           e.preventDefault();
           var errEl = m.querySelector('#je-err'), out = {}, bad = null;
           var newIso = m.querySelector('#je-date').value;
           if (!/^\d{4}-\d{2}-\d{2}$/.test(newIso)) { errEl.textContent = 'Укажите дату'; return; }
+          if (newIso !== iso && (pilot.records[aid] || {})[newIso]) { errEl.textContent = 'За эту дату уже есть запись — откройте её в журнале, чтобы не затереть'; return; }
           J_FIELDS.forEach(function (f) {
             if (bad) return;
             var el = m.querySelector('#je-' + f[0]), raw = String(el.value).trim().replace(',', '.');
@@ -2493,7 +2684,7 @@
             out[f[0]] = f[4] ? 6 - x : x;
           });
           if (bad) { errEl.textContent = 'Проверьте поле «' + bad + '»'; return; }
-          var note = m.querySelector('#je-note').value.trim().slice(0, 300);
+          var noteEl = m.querySelector('#je-note'), note = noteEl ? noteEl.value.trim().slice(0, 300) : r.note;
           if (note) out.note = note;
           if (out.srpe != null) out.sessions = out.srpe > 0 ? Math.max(1, r.sessions || 1) : 0;
           Object.keys(r).forEach(function (k) {
@@ -2503,6 +2694,7 @@
           if (out.srpe == null && r.sessions != null && r.srpe == null) out.sessions = r.sessions;
           out.edited = 1;
           pilot.records[aid] = pilot.records[aid] || {};
+          if (onServer() && newIso !== iso && pilot.records[aid][iso]) SRV.sync.op({ op: 'record.move', athlete: aid, day: iso, to: newIso });     // вместе с полями, которых мы не видим
           if (newIso !== iso) delete pilot.records[aid][iso];
           if (Object.keys(out).filter(function (k) { return ['src', 'edited', 'ci_ts'].indexOf(k) < 0; }).length) pilot.records[aid][newIso] = out;
           else delete pilot.records[aid][newIso];
@@ -2515,10 +2707,11 @@
   }
   function journalDeleteModal(aid, iso) {
     var a = byId(aid); if (!a || !isPilot()) return;
-    openModal('<div class="modal-head"><span class="mi" style="background:var(--red-soft);color:var(--red)">' + icon('trash') + '</span><div><h2 id="modal-title">Удалить запись?</h2><p>' + esc(a.short) + ' · ' + fmtFull.format(new Date(iso + 'T00:00:00')) + '. Чек-ин и нагрузка за этот день будут удалены, прогнозы пересчитаются.</p></div></div>' +
+    openModal('<div class="modal-head"><span class="mi" style="background:var(--red-soft);color:var(--red)">' + icon('trash') + '</span><div><h2 id="modal-title">Удалить запись?</h2><p>' + esc(a.short) + ' · ' + fmtFull.format(new Date(iso + 'T00:00:00')) + '. Чек-ин и нагрузка за этот день будут удалены' + (onServer() ? ' у всей команды, вместе с полями, которые видят другие специалисты' : '') + ', прогнозы пересчитаются.</p></div></div>' +
       '<div class="modal-foot"><button class="btn btn-ghost" type="button" data-close>Отмена</button><button class="btn btn-danger" type="button" id="jd-go">Удалить</button></div>', {
       mount: function (m) {
         m.querySelector('#jd-go').addEventListener('click', function () {
+          if (onServer()) SRV.sync.op({ op: 'record.delete', athlete: aid, day: iso });
           if (pilot.records[aid]) delete pilot.records[aid][iso];
           savePilot();
           logEvent('data', 'Удалена запись журнала: ' + a.short + ' · ' + iso);
@@ -2549,6 +2742,9 @@
       return checkinBase() + '#' + CX.inviteHash(pilot.team.id, a.id, k, a.short);
     });
   }
+  /* Ссылки сразу для нескольких спортсменов. Ключ команды на сервере остаётся на сервере: кабинет получает готовые ссылки */
+  function inviteUrls(list) { return onServer() ? SRV.invites(list) : Promise.all(list.map(inviteUrl)); }
+  function linkError(e) { toast(SERVER ? SRV.errText(e) : 'Не удалось создать ссылку: шифрование недоступно в этом браузере', 'alert'); }
   /* Генератор QR (57 КБ) нужен только для выдачи ссылок — подгружается при первом обращении, не замедляя старт кабинета */
   var qrLoading = null;
   function ensureQr() {
@@ -2575,20 +2771,20 @@
   function athleteLinkModal(id) {
     if (!isPilot() || !cryptoReady()) return;
     var a = byId(id); if (!a) return;
-    Promise.all([inviteUrl(a), ensureQr()]).then(function (res) {
-      var url = res[0];
+    Promise.all([inviteUrls([a]), ensureQr()]).then(function (res) {
+      var url = res[0][0];
       logEvent('access', 'Выдана ссылка на чек-ин: ' + a.short);
       openModal('<div class="modal-head"><span class="mi" style="background:var(--ice-soft);color:var(--ice)">' + icon('link') + '</span><div><h2 id="modal-title">Чек-ин с телефона</h2><p>Персональная ссылка для «' + esc(a.short) + '»</p></div></div>' +
         '<div class="modal-body">' +
           '<div class="invite-grid"><div class="qr-box">' + qrSvg(url) + '<span>Наведите камеру телефона</span></div>' +
           '<div class="invite-steps"><div class="journal-row"><span class="dot" style="background:var(--violet)"></span><div><b>1. Отправьте ссылку лично спортсмену</b><span>В личные сообщения, не в общий чат: по ссылке можно отвечать от имени этого спортсмена.</span></div></div>' +
           '<div class="journal-row"><span class="dot" style="background:var(--violet)"></span><div><b>2. Спортсмен отвечает за минуту</b><span>Ссылка запоминается на его телефоне — дальше чек-ин открывается с главного экрана.</span></div></div>' +
-          '<div class="journal-row"><span class="dot" style="background:var(--mint)"></span><div><b>3. Ответ приходит вам ссылкой</b><span>Откройте её на этом устройстве — запись появится в журнале. Несколько ответов можно вставить разом через «Входящие».</span></div></div></div></div>' +
+          '<div class="journal-row"><span class="dot" style="background:var(--mint)"></span><div><b>3. ' + where('Ответ приходит вам ссылкой</b><span>Откройте её на этом устройстве — запись появится в журнале. Несколько ответов можно вставить разом через «Входящие».', 'Ответ сразу появляется в кабинете</b><span>Пересылать ничего не нужно: запись попадёт в журнал, а прогноз на завтра пересчитается.') + '</span></div></div></div></div>' +
           '<div class="field"><label for="inv-url">Ссылка</label><input class="input mono" id="inv-url" readonly value="' + esc(url) + '"></div>' +
           '<div class="modal-foot" style="margin-top:0;justify-content:flex-start"><button class="btn btn-primary" type="button" id="inv-copy">' + icon('link', 'icon-sm') + 'Скопировать ссылку</button>' +
           (navigator.share ? '<button class="btn btn-ghost" type="button" id="inv-share">' + icon('external', 'icon-sm') + 'Поделиться</button>' : '') +
           '<a class="btn btn-ghost" target="_blank" rel="noopener noreferrer" href="https://t.me/share/url?url=' + encodeURIComponent(url) + '&text=' + encodeURIComponent('Ваш утренний чек-ин AI Sports') + '">Telegram</a></div>' +
-          '<div class="note">' + icon('shield', 'icon-sm') + '<span>Ключ находится в части ссылки после «#» и не передаётся ни на один сервер. Если ссылка попала не к тому человеку — смените ключ команды в настройках: все старые ссылки перестанут работать.</span></div>' +
+          '<div class="note">' + icon('shield', 'icon-sm') + '<span>' + where('Ключ находится в части ссылки после «#» и не передаётся ни на один сервер. Если ссылка попала не к тому человеку — смените ключ команды в настройках: все старые ссылки перестанут работать.', 'Если ссылка попала не к тому человеку, администратор команды может сменить ключ ссылок: все старые ссылки перестанут работать, новые нужно будет разослать заново.') + '</span></div>' +
         '</div>', {
         cls: 'wide',
         mount: function (m) {
@@ -2598,11 +2794,13 @@
           m.querySelector('#inv-url').addEventListener('focus', function () { this.select(); });
         }
       });
-    }).catch(function () { toast('Не удалось создать ссылку: шифрование недоступно в этом браузере'); });
+    }).catch(linkError);
   }
   function teamLinksModal() {
     if (!isPilot() || !cryptoReady()) return;
-    Promise.all(model.athletes.map(function (a) { return inviteUrl(a).then(function (u) { return { a: a, url: u }; }); })).then(function (rows) {
+    var list = model.athletes;
+    inviteUrls(list).then(function (urls) {
+      var rows = list.map(function (a, i) { return { a: a, url: urls[i] }; });
       openModal('<div class="modal-head"><span class="mi" style="background:var(--ice-soft);color:var(--ice)">' + icon('link') + '</span><div><h2 id="modal-title">Ссылки на чек-ин</h2><p>' + rows.length + ' ' + plural(rows.length, 'спортсмен', 'спортсмена', 'спортсменов') + ' · каждая ссылка — только для своего спортсмена</p></div></div>' +
         '<div class="modal-body"><div class="links-list">' + rows.map(function (r, i) {
           return '<div class="link-row"><span class="person">' + avatar(r.a) + '<span><b>' + esc(r.a.short) + '</b><span>' + (r.a.posName ? esc(r.a.posName) : 'Спортсмен') + (r.a.num ? ' · № ' + esc(r.a.num) : '') + '</span></span></span>' +
@@ -2625,10 +2823,11 @@
           });
         }
       });
-    });
+    }).catch(linkError);
   }
   function rotateTeamKey() {
     if (!pilot) return;
+    if (SERVER) { SRV.rotateModal(); return; }
     openModal('<div class="modal-head"><span class="mi" style="background:var(--orange-soft);color:var(--orange)">' + icon('shield') + '</span><div><h2 id="modal-title">Сменить ключ команды?</h2><p>Все выданные ссылки на чек-ин и ещё не принятые ответы перестанут работать. Новые ссылки нужно будет разослать заново.</p></div></div>' +
       '<div class="modal-foot"><button class="btn btn-ghost" type="button" data-close>Отмена</button><button class="btn btn-danger" type="button" id="rk-go">Сменить ключ</button></div>', {
       mount: function (m) {
@@ -2680,6 +2879,7 @@
       rng(r.sleeph, 0, 16); rng(r.rpe, 0, 10); rng(r.dur, 0, 600);
       if (r.readiness == null || bad) return { error: 'В ответе недопустимые значения.', a: a };
       var dt = new Date(p.d + 'T00:00:00'), now = new Date();
+      if (isNaN(dt)) return { error: 'В ответе неверная дата.', a: a };
       if (dt - now > 36e5 * 36 || now - dt > 864e5 * 60) return { error: 'Дата ответа вне допустимого окна (60 дней).', a: a };
       var cur = (pilot.records[a.id] || {})[p.d] || {};
       if (cur.ci_ts && typeof p.ts === 'number' && cur.ci_ts >= p.ts) return { dup: true, a: a, d: p.d, r: r, ts: p.ts, newer: cur.ci_ts > p.ts };
@@ -2749,6 +2949,7 @@
   }
   function inboxModal() {
     if (!isPilot()) return;
+    if (SERVER) { SRV.inboxModal(); return; }
     openModal('<div class="modal-head"><span class="mi" style="background:var(--mint-soft);color:var(--mint)">' + icon('brain') + '</span><div><h2 id="modal-title">Входящие чек-ины</h2><p>Вставьте ответы спортсменов — можно сразу несколько, хоть всю переписку</p></div></div>' +
       '<div class="modal-body"><div class="field"><label for="ib-text">Ссылки-ответы</label><textarea class="textarea mono" id="ib-text" rows="7" placeholder="https://…/app#ci=…"></textarea></div><span class="err" id="ib-err" role="alert"></span>' +
       '<div class="note">' + icon('info', 'icon-sm') + '<span>Из текста берутся только ссылки чек-ина; остальное игнорируется. Расшифровка — на этом устройстве.</span></div></div>' +
@@ -2763,6 +2964,7 @@
     });
   }
   function handleIncomingHash() {
+    if (SERVER) return !!SRV.incoming();
     if (!/^#ci=/.test(location.hash)) return false;
     var rep = CX && CX.parseReply(location.hash);
     try { history.replaceState(null, '', location.pathname + '#/overview'); } catch (e) { location.hash = '#/overview'; }
@@ -2813,6 +3015,7 @@
     data: ['upload', 'Данные'], report: ['download', 'Отчёты'], system: ['settings', 'Система']
   };
   function logEvent(kind, text) {
+    if (onServer()) return;                 // действия с данными сервер записывает сам
     var r = who(state.role), ev = { ts: Date.now(), kind: kind, text: text, by: r.name, role: r.title };
     if (isPilot()) {
       // журнал пилота хранится вместе с данными команды и попадает в резервную копию
@@ -2823,6 +3026,8 @@
     state.audit = [ev].concat(state.audit || []).slice(0, 300);
     save();
   }
+  /* Отчёт собирается в браузере, поэтому серверу о выгрузке нужно сказать */
+  function logReport(type, text) { if (onServer()) SRV.report(type); else logEvent('report', text); }
   function demoAudit() {
     function at(h, m, dAgo) { var d = new Date(model.today); d.setDate(d.getDate() - (dAgo || 0)); d.setHours(h, m, 0, 0); return d.getTime(); }
     return [
@@ -2837,6 +3042,38 @@
   }
   function allAudit() { return isPilot() ? (pilot.audit || []) : (state.audit || []).concat(demoAudit()); }
 
+  /* ----- Общее для страницы администратора: демо, команда в браузере, команда на сервере ----- */
+  var AUDIT_FILTERS = [['all', 'Все'], ['access', 'Доступ'], ['decision', 'Решения'], ['data', 'Данные'], ['system', 'Система']];
+  var AUDIT_GROUPS = { access: ['role', 'staff', 'consent', 'access'], decision: ['decision'], data: ['data', 'checkin', 'athlete', 'report'], system: ['system'] };
+  function auditMatch(e, f) { return f === 'all' || (AUDIT_GROUPS[f] || AUDIT_GROUPS.system).indexOf(e.kind) > -1; }
+  function auditSeg(f) { return '<div class="seg" role="group" aria-label="Фильтр журнала">' + AUDIT_FILTERS.map(function (x) { return '<button type="button" data-audit-f="' + x[0] + '" aria-pressed="' + (f === x[0]) + '">' + x[1] + '</button>'; }).join('') + '</div>'; }
+  function auditRow(e) {
+    var k = AUDIT_KINDS[e.kind] || ['info', 'Событие'];
+    return '<div class="audit-row"><span class="ai-ic' + (e.demo ? ' demo' : '') + '">' + icon(k[0] === 'user' ? 'users' : k[0], 'icon-sm') + '</span><div class="grow"><b>' + esc(e.text) + '</b><span>' + esc(e.by) + ' · ' + esc(e.role) + (e.demo ? ' · демо-событие' : '') + '</span></div><time class="muted">' + fmtTime.format(new Date(e.ts)) + '</time></div>';
+  }
+  function saveAudit(list) {
+    saveCSV([['Время', 'Категория', 'Событие', 'Кто', 'Роль']].concat(list.map(function (e) {
+      return [new Date(e.ts).toISOString().replace('T', ' ').slice(0, 16), (AUDIT_KINDS[e.kind] || ['', 'Событие'])[1], e.text, e.by, e.role];
+    })), 'ai-sports_audit.csv');
+    toast('Журнал аудита скачан');
+  }
+  function consentPanel() {
+    var ath = pilot.athletes, n = ath.length, keys = consentKeys(), ca = byId(state.consentAthlete) || model.athletes[0];
+    return '<section class="panel"><div class="panel-head"><div><h2>Согласия спортсменов</h2><p>Отметьте, какие письменные согласия получены</p></div></div><div class="panel-body" style="display:flex;flex-direction:column;gap:16px">' +
+      '<div class="consent-cover">' + keys.map(function (k) {
+        var c = ath.filter(function (a) { return consentOf(a.id, k[0]); }).length;
+        var pct = n ? Math.round(c / n * 100) : 0;
+        return '<div class="factor"><div class="factor-row"><span>' + k[1] + '</span><span>' + c + ' из ' + n + '</span></div><div class="factor-track"><i style="width:' + pct + '%;background:' + (pct === 100 ? 'var(--mint)' : pct >= 90 ? 'var(--violet-strong)' : 'var(--orange)') + '"></i></div></div>';
+      }).join('') + '</div>' +
+      (ca ? athleteSelect('consent-select', ca.id, 'Спортсмен для настройки согласий') +
+      '<div class="consent-grid">' + keys.map(function (k) {
+        var on = consentOf(ca.id, k[0]);
+        return '<label class="consent-row"><span class="grow"><b>' + k[1] + '</b><span>' + k[2] + '</span></span><span class="switch"><input type="checkbox" data-consent="' + k[0] + '" data-athlete="' + ca.id + '" ' + (on ? 'checked' : '') + '><span class="track"></span></span></label>';
+      }).join('') + '</div>' + (SERVER ? SRV.consentNote(ca.id) : '') : '') +
+      '<div class="note">' + icon('shield', 'icon-sm') + '<span>Храните подписанные согласия у себя. ' + where('Если спортсмен отозвал согласие — удалите его записи в журнале или самого спортсмена из состава; каждое изменение фиксируется в журнале аудита.', 'Пока нет согласия «Передача тренеру», тренер не видит статус чек-ина этого спортсмена. Если отозвано согласие на данные о здоровье — удалите спортсмена из состава: вместе с профилем удалятся все его записи.') + '</span></div>' +
+    '</div></section>';
+  }
+
   RENDER.admin = function () {
     if (!can('admin')) {
       return pageHead('admin') +
@@ -2844,8 +3081,9 @@
         '<span class="kpi-ic i" style="width:46px;height:46px">' + icon('lock') + '</span>' +
         '<h2 class="title-m">Раздел доступен администратору</h2>' +
         '<p class="muted" style="margin:0;max-width:52ch">Управление пользователями, согласиями и журналом аудита — зона ответственности администратора платформы. Текущая роль: «' + ROLES[state.role].title + '».</p>' +
-        '<button class="btn btn-primary" type="button" data-role-set="admin">' + icon('users', 'icon-sm') + (isPilot() ? 'Переключиться на роль администратора' : 'Войти как администратор (демо)') + '</button></section>' + footerStrip();
+        (onServer() && !SRV.has('admin') ? '' : '<button class="btn btn-primary" type="button" data-role-set="admin">' + icon('users', 'icon-sm') + (isPilot() ? 'Переключиться на роль администратора' : 'Войти как администратор (демо)') + '</button>') + '</section>' + footerStrip();
     }
+    if (onServer()) return SRV.adminHtml();
     if (isPilot()) return pilotAdminHtml();
     var staff = getStaff();
     var activeStaff = staff.filter(function (u) { return u.active; }).length;
@@ -2858,16 +3096,7 @@
     var fresh = real.filter(function (a) { return snapOf(a).status !== 'nodata'; }).length;
     var quality = Math.round(fresh / real.length * 100);
     var f = state.auditFilter || 'all';
-    var FILTERS = [['all', 'Все'], ['access', 'Доступ'], ['decision', 'Решения'], ['data', 'Данные'], ['system', 'Система']];
-    function inFilter(e) {
-      if (f === 'all') return true;
-      if (f === 'access') return e.kind === 'role' || e.kind === 'staff' || e.kind === 'consent' || e.kind === 'access';
-      if (f === 'decision') return e.kind === 'decision';
-      if (f === 'data') return e.kind === 'data' || e.kind === 'checkin' || e.kind === 'athlete' || e.kind === 'report';
-      return e.kind === 'system';
-    }
-    var shown = audit.filter(inFilter).slice(0, 40);
-    var seg = '<div class="seg" role="group" aria-label="Фильтр журнала">' + FILTERS.map(function (x) { return '<button type="button" data-audit-f="' + x[0] + '" aria-pressed="' + (f === x[0]) + '">' + x[1] + '</button>'; }).join('') + '</div>';
+    var shown = audit.filter(function (e) { return auditMatch(e, f); }).slice(0, 40);
     var ca = byId(state.consentAthlete) || real[0];
     var mv = ML && ML.models ? ML.models.injury.version : '—';
     var storage = 0; try { storage = (localStorage.getItem(STORE) || '').length; } catch (e) { /* noop */ }
@@ -2901,12 +3130,9 @@
       '</div>' +
       '<div class="grid g-main">' +
         '<section class="panel"><div class="panel-head"><div><h2>Журнал аудита <span class="badge plain mute">' + audit.length + '</span></h2><p>Кто, что и когда сделал — каждое действие фиксируется</p></div></div>' +
-          '<div class="table-tools"><div class="left">' + seg + '</div>' + (state.audit && state.audit.length ? '<button class="btn btn-quiet btn-sm" type="button" data-action="audit-clear">Очистить мои события</button>' : '') + '</div>' +
-          '<div class="audit-list">' + (shown.map(function (e) {
-            var k = AUDIT_KINDS[e.kind] || ['info', 'Событие'];
-            return '<div class="audit-row"><span class="ai-ic' + (e.demo ? ' demo' : '') + '">' + icon(k[0] === 'user' ? 'users' : k[0], 'icon-sm') + '</span><div class="grow"><b>' + esc(e.text) + '</b><span>' + esc(e.by) + ' · ' + esc(e.role) + (e.demo ? ' · демо-событие' : '') + '</span></div><time class="muted">' + fmtTime.format(new Date(e.ts)) + '</time></div>';
-          }).join('') || '<div class="empty">' + icon('search') + 'В этой категории пока нет событий.</div>') + '</div>' +
-          '<div class="panel-foot"><span>Показано ' + shown.length + ' из ' + audit.filter(inFilter).length + '</span><span>Хранится 300 последних событий</span></div></section>' +
+          '<div class="table-tools"><div class="left">' + auditSeg(f) + '</div>' + (state.audit && state.audit.length ? '<button class="btn btn-quiet btn-sm" type="button" data-action="audit-clear">Очистить мои события</button>' : '') + '</div>' +
+          '<div class="audit-list">' + (shown.map(auditRow).join('') || '<div class="empty">' + icon('search') + 'В этой категории пока нет событий.</div>') + '</div>' +
+          '<div class="panel-foot"><span>Показано ' + shown.length + ' из ' + audit.filter(function (e) { return auditMatch(e, f); }).length + '</span><span>Хранится 300 последних событий</span></div></section>' +
         '<section class="panel"><div class="panel-head"><div><h2>Согласия спортсменов</h2><p>Обработка данных — только в заявленных целях</p></div></div><div class="panel-body" style="display:flex;flex-direction:column;gap:16px">' +
           '<div class="consent-cover">' + CONSENT_KEYS.map(function (k) {
             var n = real.filter(function (a) { return consentOf(a.id, k[0]); }).length;
@@ -2938,20 +3164,9 @@
     var audit = allAudit();
     var todayEvents = audit.filter(function (e) { return e.ts >= t0.getTime(); }).length;
     var bAge = daysAgo(pilot.lastBackup);
-    var keys = consentKeys();
     var withHealth = ath.filter(function (a) { return consentOf(a.id, 'health'); }).length;
     var f = state.auditFilter || 'all';
-    var FILTERS = [['all', 'Все'], ['access', 'Доступ'], ['decision', 'Решения'], ['data', 'Данные'], ['system', 'Система']];
-    function inFilter(e) {
-      if (f === 'all') return true;
-      if (f === 'access') return e.kind === 'role' || e.kind === 'staff' || e.kind === 'consent' || e.kind === 'access';
-      if (f === 'decision') return e.kind === 'decision';
-      if (f === 'data') return e.kind === 'data' || e.kind === 'checkin' || e.kind === 'athlete' || e.kind === 'report';
-      return e.kind === 'system';
-    }
-    var shown = audit.filter(inFilter).slice(0, 60);
-    var seg = '<div class="seg" role="group" aria-label="Фильтр журнала">' + FILTERS.map(function (x) { return '<button type="button" data-audit-f="' + x[0] + '" aria-pressed="' + (f === x[0]) + '">' + x[1] + '</button>'; }).join('') + '</div>';
-    var ca = byId(state.consentAthlete) || model.athletes[0];
+    var shown = audit.filter(function (e) { return auditMatch(e, f); }).slice(0, 60);
     var mv = ML && ML.models ? ML.models.injury.version : '—';
     var storage = 0; try { storage = (localStorage.getItem(PSTORE) || '').length * 2; } catch (e) { /* noop */ }
     function sys(t, sub, cls, badge, btn) { return '<div class="sys-row"><span class="grow"><b>' + t + '</b><span>' + sub + '</span></span>' + (btn || '') + '<span class="badge ' + cls + '">' + badge + '</span></div>'; }
@@ -2981,28 +3196,14 @@
       '</div>' +
       '<div class="grid g-main">' +
         '<section class="panel"><div class="panel-head"><div><h2>Журнал аудита <span class="badge plain mute">' + audit.length + '</span></h2><p>Кто, что и когда сделал. Журнал входит в резервную копию и не очищается</p></div></div>' +
-          '<div class="table-tools"><div class="left">' + seg + '</div></div>' +
-          '<div class="audit-list">' + (shown.map(function (e) {
-            var k = AUDIT_KINDS[e.kind] || ['info', 'Событие'];
-            return '<div class="audit-row"><span class="ai-ic">' + icon(k[0] === 'user' ? 'users' : k[0], 'icon-sm') + '</span><div class="grow"><b>' + esc(e.text) + '</b><span>' + esc(e.by) + ' · ' + esc(e.role) + '</span></div><time class="muted">' + fmtTime.format(new Date(e.ts)) + '</time></div>';
-          }).join('') || '<div class="empty">' + icon('search') + 'В этой категории пока нет событий.</div>') + '</div>' +
-          '<div class="panel-foot"><span>Показано ' + shown.length + ' из ' + audit.filter(inFilter).length + '</span><span>Хранится 1000 последних событий</span></div></section>' +
-        '<section class="panel"><div class="panel-head"><div><h2>Согласия спортсменов</h2><p>Отметьте, какие письменные согласия получены</p></div></div><div class="panel-body" style="display:flex;flex-direction:column;gap:16px">' +
-          '<div class="consent-cover">' + keys.map(function (k) {
-            var c = ath.filter(function (a) { return consentOf(a.id, k[0]); }).length;
-            var pct = n ? Math.round(c / n * 100) : 0;
-            return '<div class="factor"><div class="factor-row"><span>' + k[1] + '</span><span>' + c + ' из ' + n + '</span></div><div class="factor-track"><i style="width:' + pct + '%;background:' + (pct === 100 ? 'var(--mint)' : pct >= 90 ? 'var(--violet-strong)' : 'var(--orange)') + '"></i></div></div>';
-          }).join('') + '</div>' +
-          (ca ? athleteSelect('consent-select', ca.id, 'Спортсмен для настройки согласий') +
-          '<div class="consent-grid">' + keys.map(function (k) {
-            var on = consentOf(ca.id, k[0]);
-            return '<label class="consent-row"><span class="grow"><b>' + k[1] + '</b><span>' + k[2] + '</span></span><span class="switch"><input type="checkbox" data-consent="' + k[0] + '" data-athlete="' + ca.id + '" ' + (on ? 'checked' : '') + '><span class="track"></span></span></label>';
-          }).join('') + '</div>' : '') +
-          '<div class="note">' + icon('shield', 'icon-sm') + '<span>Храните подписанные согласия у себя. Если спортсмен отозвал согласие — удалите его записи в журнале или самого спортсмена из состава; каждое изменение фиксируется в журнале аудита.</span></div>' +
-        '</div></section>' +
+          '<div class="table-tools"><div class="left">' + auditSeg(f) + '</div></div>' +
+          '<div class="audit-list">' + (shown.map(auditRow).join('') || '<div class="empty">' + icon('search') + 'В этой категории пока нет событий.</div>') + '</div>' +
+          '<div class="panel-foot"><span>Показано ' + shown.length + ' из ' + audit.filter(function (e) { return auditMatch(e, f); }).length + '</span><span>Хранится 1000 последних событий</span></div></section>' +
+        consentPanel() +
       '</div>' + footerStrip();
   }
   MOUNT.admin = function () {
+    if (onServer() && can('admin')) SRV.mountAdmin();
     var sel = document.getElementById('consent-select');
     if (sel) sel.addEventListener('change', function () { state.consentAthlete = sel.value; save(); render(); });
     view.querySelectorAll('[data-staff-role]').forEach(function (el) {
@@ -3067,27 +3268,27 @@
   /* ======================= Drawer (athlete card) ======================= */
   function openAthlete(id) {
     var a = byId(id);
-    if (!a) return;
+    if (!a || state.role === 'admin') return;                              // администратор не открывает карточки с данными о здоровье
     closeDrawer(); closePopover();
     lastFocus = document.activeElement;
     ui.openId = id;
     var s = snapOf(a);
     var idx = a.days.length - 1 - state.offset;
     var days = a.days.slice(Math.max(0, idx - 13), idx + 1);
-    var html = '<div class="drawer-overlay" data-close-drawer></div><aside class="drawer" role="dialog" aria-modal="true" aria-labelledby="dr-title">' +
+    var html = '<div class="drawer-overlay" data-close-drawer></div><div class="drawer" role="dialog" aria-modal="true" aria-labelledby="dr-title">' +
       '<div class="drawer-head">' + avatar(a, 'lg') + '<div class="grow"><span class="kicker" style="font-size:11.5px">Digital Athlete Twin</span><h2 id="dr-title">' + esc(a.short) + '</h2><p>' + esc(a.posName) + ' · № ' + esc(a.num) + '</p></div><button class="icon-btn" type="button" data-close-drawer aria-label="Закрыть">' + icon('x') + '</button></div>' +
-      '<div class="drawer-body">' + statusBadge(s.status) +
-        '<div class="metric-tiles"><div class="tile"><span>Готовность</span><b class="' + scoreClass(s.readiness) + '">' + num(s.readiness) + '<small> /100</small></b></div><div class="tile"><span>Восстановление</span><b class="' + scoreClass(s.recovery) + '">' + num(s.recovery) + '<small> /100</small></b></div><div class="tile"><span>Риск · 7 дн.</span><b class="' + riskClass(s.rr) + '">' + fmtRisk(s) + '</b><em>' + fmtRR(s.rr) + ' к среднему</em></div></div>' +
+      '<div class="drawer-body" tabindex="0" role="group" aria-label="Показатели спортсмена">' + statusBadge(s.status) +
+        '<div class="metric-tiles"><div class="tile"><span>Готовность</span><b class="' + scoreClass(s.readiness) + '">' + num(s.readiness) + '<small> /100</small></b></div><div class="tile"><span>Восстановление</span><b class="' + scoreClass(s.recovery) + '">' + num(s.recovery) + '<small> /100</small></b></div>' + (can('risk') ? '<div class="tile"><span>Риск · 7 дн.</span><b class="' + riskClass(s.rr) + '">' + fmtRisk(s) + '</b><em>' + fmtRR(s.rr) + ' к среднему</em></div>' : '') + '</div>' +
         '<div class="kv"><div><span>' + icon('sleep', 'icon-sm') + 'Сон</span><b>' + D.fmtHours(s.sleep) + '</b></div><div><span>' + icon('heart', 'icon-sm') + 'HRV</span><b>' + (s.hrv == null ? '—' : num(s.hrv) + ' мс') + '</b></div><div><span>' + icon('activity', 'icon-sm') + 'Готовность завтра</span><b>' + (s.fc ? num(s.fc.value, 1) + ' / 10' : '—') + '</b></div><div><span>' + icon('alert', 'icon-sm') + '«Плохой день»</span><b>' + (s.fc ? Math.round(s.fc.pLow * 100) + '%' : '—') + '</b></div></div>' +
         (s.signal ? '<div class="note warn">' + icon('alert', 'icon-sm') + '<span><b>Ранний сигнал: ' + esc(s.signal) + '.</b><br>' + s.flags.map(function (f) { return esc(f.t); }).join(' · ') + '. Рекомендуется оценка спортивного врача. Не является диагнозом.</span></div>' :
           s.status === 'nodata' ? '<div class="note">' + icon('info', 'icon-sm') + '<span>Ожидаем данные с устройства. Первые 14–28 дней формируется личная норма — показатели выводятся без алертов.</span></div>' :
-          '<div class="note">' + icon('check', 'icon-sm') + '<span>Отклонений от личной нормы не обнаружено.</span></div>') +
+          '<div class="note">' + icon('check', 'icon-sm') + '<span>Отклонений от личной нормы не обнаружено.</span></div>') + (onServer() ? SRV.clearanceHtml(a) : '') +
         (s.status !== 'nodata' ? lineChart({ labels: days.map(function (d) { return d.date; }), label: 'Готовность и восстановление за 14 дней', series: [{ name: 'Готовность', color: 'var(--s1)', values: days.map(function (d) { return d.readiness; }), area: true }, { name: 'Восстановление', color: 'var(--s2)', values: days.map(function (d) { return d.recovery; }) }], height: 190, min: 20, max: 100 }) : '') +
         (s.inj ? '<div><b style="font-size:13.5px;display:block;margin-bottom:8px">Главные факторы риска</b>' + injuryFactorsHtml(a, 3) + '</div>' : '') +
-        '<div class="note">' + icon('shield', 'icon-sm') + '<span>' + (a.pilot ? 'Профиль «Моей команды»: данные хранятся только на этом устройстве. Прогнозы моделей не являются диагнозом.' : 'Вымышленный профиль. Прогнозы считают обученные модели; они не относятся к реальному человеку и не являются диагнозом.') + '</span></div>' +
+        '<div class="note">' + icon('shield', 'icon-sm') + '<span>' + (a.pilot ? 'Профиль «Моей команды»: данные хранятся ' + where('только на этом устройстве', 'на сервере') + '. Прогнозы моделей не являются диагнозом.' : 'Вымышленный профиль. Прогнозы считают обученные модели; они не относятся к реальному человеку и не являются диагнозом.') + '</span></div>' +
       '</div>' +
-      '<div class="drawer-foot">' + (a.custom || a.pilot ? '<button class="btn btn-danger" type="button" data-remove="' + a.id + '">' + icon('trash', 'icon-sm') + 'Удалить</button>' : '<a class="btn btn-ghost" href="#/medical/' + a.id + '">' + icon('flask', 'icon-sm') + 'Медданные</a>') +
-        '<a class="btn btn-primary" href="#/twin/' + a.id + '">Цифровой двойник ' + icon('arrow', 'icon-sm') + '</a></div></aside>';
+      '<div class="drawer-foot">' + (onServer() && !SRV.canRemove() ? '' : a.custom || a.pilot ? '<button class="btn btn-danger" type="button" data-remove="' + a.id + '">' + icon('trash', 'icon-sm') + 'Удалить</button>' : pageAllowed('medical') ? '<a class="btn btn-ghost" href="#/medical/' + a.id + '">' + icon('flask', 'icon-sm') + 'Медданные</a>' : '') +
+        '<a class="btn btn-primary" href="#/twin/' + a.id + '">Цифровой двойник ' + icon('arrow', 'icon-sm') + '</a></div></div>';
     var root = document.createElement('div');
     root.id = 'drawer-root';
     root.innerHTML = html;
@@ -3101,21 +3302,35 @@
       var rm = e.target.closest('[data-remove]');
       if (rm) {
         var rid = rm.getAttribute('data-remove');
-        var rmA = byId(rid);
-        if (isPilot()) {
-          pilot.athletes = pilot.athletes.filter(function (c) { return c.id !== rid; });
-          delete pilot.records[rid];
-          savePilot();
-          logEvent('athlete', 'Спортсмен и его записи удалены из состава' + (rmA ? ': ' + rmA.short : ''));
-        } else {
-          state.custom = state.custom.filter(function (c) { return c.id !== rid; });
-          delete state.checkins[rid];
-          logEvent('athlete', (isPilot() ? 'Удалён спортсмен из состава' : 'Удалён демо-профиль спортсмена') + (rmA ? ': ' + rmA.short : ''));
-        }
-        save(); rebuild(); closeDrawer(); render(); toast(isPilot() ? 'Спортсмен удалён из состава' : 'Профиль удалён из демо-состава');
+        closeDrawer(true);
+        if (onServer()) SRV.removeAthlete(byId(rid)); else if (isPilot()) removeAthleteModal(rid); else removeAthlete(rid);
       }
     });
     setTimeout(function () { var b = dr.querySelector('.drawer-head .icon-btn'); if (b) b.focus(); }, 30);
+  }
+  function removeAthlete(rid) {
+    var a = byId(rid), nm = a ? ': ' + a.short : '';
+    if (isPilot()) {
+      pilot.athletes = pilot.athletes.filter(function (c) { return c.id !== rid; });
+      delete pilot.records[rid];
+      if (pilot.consents) delete pilot.consents[rid];
+      savePilot();
+      logEvent('athlete', 'Спортсмен и его записи удалены из состава' + nm);
+    } else {
+      state.custom = state.custom.filter(function (c) { return c.id !== rid; });
+      delete state.checkins[rid]; delete state.consents[rid];
+      logEvent('athlete', 'Удалён демо-профиль спортсмена' + nm);
+    }
+    save(); rebuild(); render(); toast(isPilot() ? 'Спортсмен удалён из состава' : 'Профиль удалён из демо-состава');
+  }
+  /* Данные пилота не восстановить — удаление подтверждается отдельно */
+  function removeAthleteModal(rid) {
+    var a = byId(rid); if (!a) return;
+    var n = Object.keys(pilot.records[rid] || {}).length;
+    openModal('<div class="modal-head"><span class="mi" style="background:var(--red-soft);color:var(--red)">' + icon('trash') + '</span><div><h2 id="modal-title">Удалить спортсмена?</h2><p>' + esc(a.short) + ' и ' + num(n) + ' ' + plural(n, 'запись', 'записи', 'записей') + ' журнала будут удалены с этого устройства. Отменить это нельзя.</p></div></div>' +
+      '<div class="modal-foot"><button class="btn btn-ghost" type="button" data-close>Отмена</button><button class="btn btn-danger" type="button" id="ra-go">Удалить</button></div>', {
+      mount: function (m) { m.querySelector('#ra-go').addEventListener('click', function () { closeModal(); removeAthlete(rid); }); }
+    });
   }
   function closeDrawer(silent) {
     var r = document.getElementById('drawer-root');
@@ -3126,7 +3341,7 @@
   function reportModal() {
     var t = team();
     openModal('<div class="modal-head"><span class="mi">' + icon('file') + '</span><div><h2 id="modal-title">Создать отчёт</h2><p>Экспорт показателей команды в PDF или CSV для Excel</p></div></div>' +
-      '<div class="modal-body"><div class="field"><span class="label" id="rep-fmt-l">Формат</span><div class="seg" role="radiogroup" aria-labelledby="rep-fmt-l" id="rep-fmt"><button type="button" role="radio" aria-pressed="true" aria-checked="true" data-fmt="pdf">PDF</button><button type="button" role="radio" aria-pressed="false" aria-checked="false" data-fmt="csv">CSV для Excel</button></div></div><div class="field"><label for="rep-type">Тип отчёта</label><select class="select" id="rep-type">' + Object.keys(REPORTS).map(function (k) { return '<option value="' + k + '">' + REPORTS[k].title + '</option>'; }).join('') + '</select></div>' +
+      '<div class="modal-body"><div class="field"><span class="label" id="rep-fmt-l">Формат</span><div class="seg" role="radiogroup" aria-labelledby="rep-fmt-l" id="rep-fmt"><button type="button" role="radio" aria-pressed="true" aria-checked="true" data-fmt="pdf">PDF</button><button type="button" role="radio" aria-pressed="false" aria-checked="false" data-fmt="csv">CSV для Excel</button></div></div><div class="field"><label for="rep-type">Тип отчёта</label><select class="select" id="rep-type">' + reportKeys().map(function (k) { return '<option value="' + k + '">' + REPORTS[k].title + '</option>'; }).join('') + '</select></div>' +
       '<div class="note">' + icon('users', 'icon-sm') + '<span><b>' + (isPilot() ? esc(pilot.team.name) : 'Демо-команда') + '</b><br>' + t.total + ' ' + plural(t.total, 'спортсмен', 'спортсмена', 'спортсменов') + ' · срез на ' + fmtFull.format(asOfDate()) + '</span></div>' +
       '<p class="muted" style="margin:0;font-size:12.5px">' + (isPilot() ? 'Экспорт содержит срез на выбранную дату. Прогнозы моделей не являются медицинским заключением.' : 'Экспорт содержит демонстрационный срез, а не исторические измерения или медицинские заключения.') + '</p></div>' +
       '<div class="modal-foot"><button class="btn btn-ghost" type="button" data-close>Отмена</button><button class="btn btn-primary" type="button" id="rep-go">' + icon('download', 'icon-sm') + 'Скачать отчёт</button></div>', {
@@ -3144,9 +3359,9 @@
     openModal('<div class="modal-head"><span class="mi">' + icon('users') + '</span><div><h2 id="modal-title">Новый спортсмен</h2><p>' + (isPilot() ? 'Добавьте спортсмена в состав «' + esc(pilot.team.name) + '»' : 'Добавьте спортсмена в демонстрационный состав') + '</p></div></div>' +
       '<form class="modal-body" id="add-form" novalidate>' +
         '<div class="field"><label for="add-name">Имя и фамилия <span class="req" aria-hidden="true">*</span></label><input class="input" id="add-name" maxlength="60" placeholder="Например, Алексей Иванов" autocomplete="off" aria-describedby="add-err" required><span class="err" id="add-err"></span></div>' +
-        '<div class="grid g-2" style="gap:12px"><div class="field"><label for="add-pos">Амплуа</label><select class="select" id="add-pos"><option value="fw">Нападающий</option><option value="cf">Центральный нападающий</option><option value="df">Защитник</option><option value="gk">Вратарь</option></select></div>' +
+        '<div class="grid g-2" style="gap:12px"><div class="field"><label for="add-pos">Амплуа</label><select class="select" id="add-pos"><option value="fw">Нападающий</option><option value="cf">Центральный нападающий</option><option value="mf">Полузащитник</option><option value="df">Защитник</option><option value="gk">Вратарь</option></select></div>' +
         '<div class="field"><label for="add-num">Игровой номер</label><input class="input" id="add-num" type="number" min="1" max="99" value="' + next + '" aria-describedby="num-err"><span class="err" id="num-err"></span></div></div>' +
-        '<div class="note">' + icon('info', 'icon-sm') + '<span>' + (isPilot() ? 'Рекомендуем код вместо фамилии. Данные хранятся только на этом устройстве.' : 'Не вводите реальные персональные или медицинские данные. Новому профилю не присваиваются прогнозы без измерений. Профиль хранится только в вашем браузере.') + '</span></div>' +
+        '<div class="note">' + icon('info', 'icon-sm') + '<span>' + (isPilot() ? 'Рекомендуем код вместо фамилии. ' + where('Данные хранятся только на этом устройстве.', 'До внесения данных получите письменное согласие спортсмена.') : 'Не вводите реальные персональные или медицинские данные. Новому профилю не присваиваются прогнозы без измерений. Профиль хранится только в вашем браузере.') + '</span></div>' +
         '<div class="modal-foot" style="margin-top:4px"><button class="btn btn-ghost" type="button" data-close>Отмена</button><button class="btn btn-primary" type="submit">' + icon('plus', 'icon-sm') + 'Добавить спортсмена</button></div>' +
       '</form>', {
       mount: function (m) {
@@ -3156,13 +3371,13 @@
           var name = m.querySelector('#add-name'), n = m.querySelector('#add-num');
           var val = name.value.replace(/\s+/g, ' ').trim();
           var ok = true;
-          if (val.length < 3 || !/^[A-Za-zА-Яа-яЁёӘәҒғҚқҢңӨөҰұҮүҺһІі\-\s']+$/.test(val)) { name.setAttribute('aria-invalid', 'true'); m.querySelector('#add-err').textContent = 'Укажите имя буквами (минимум 3 символа)'; ok = false; } else { name.removeAttribute('aria-invalid'); m.querySelector('#add-err').textContent = ''; }
+          if (val.length < 3 || !(isPilot() ? /[A-Za-zА-Яа-яЁёӘәҒғҚқҢңӨөҰұҮүҺһІі0-9]/ : /^[A-Za-zА-Яа-яЁёӘәҒғҚқҢңӨөҰұҮүҺһІі\-\s']+$/).test(val)) { name.setAttribute('aria-invalid', 'true'); m.querySelector('#add-err').textContent = isPilot() ? 'Укажите имя или код (минимум 3 символа)' : 'Укажите имя буквами (минимум 3 символа)'; ok = false; } else { name.removeAttribute('aria-invalid'); m.querySelector('#add-err').textContent = ''; }
           var nv = Number(n.value);
           if (!(nv >= 1 && nv <= 99)) { n.setAttribute('aria-invalid', 'true'); m.querySelector('#num-err').textContent = 'Номер от 1 до 99'; ok = false; }
           else if (used.indexOf(nv) > -1) { n.setAttribute('aria-invalid', 'true'); m.querySelector('#num-err').textContent = 'Номер уже занят'; ok = false; }
           else { n.removeAttribute('aria-invalid'); m.querySelector('#num-err').textContent = ''; }
           if (!ok) { (m.querySelector('[aria-invalid="true"]') || name).focus(); return; }
-          var id = (isPilot() ? 'p' : 'c') + Date.now().toString(36);
+          var id = (isPilot() ? 'p' : 'c') + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
           if (isPilot()) {
             pilot.athletes.push({ id: id, name: val, pos: m.querySelector('#add-pos').value, num: nv });
             savePilot();
@@ -3180,22 +3395,29 @@
     });
   }
 
+  /* Поля формы → поля записи дня; часть шкал в записи перевёрнута (5 — хорошо) */
+  var CI_REC = { mood: 'mood', stress: 'stress', sleepq: 'sleep_quality', soreness: 'soreness', fatigue: 'fatigue' };
+  var CI_FLIP = { stress: 1, soreness: 1, fatigue: 1 };
   function checkinModal(id) {
     var a = byId(id);
     if (!a) return;
+    var was = isPilot() ? (pilot.records[a.id] || {})[todayISO()] || {} : {}, noteOn = !hiddenField('note'), loadOn = !hiddenField('srpe'), ready = was.readiness != null ? Math.round(was.readiness) : 7;
     var fields = [['mood', 'Настроение', 'Плохое', 'Отличное', 4], ['stress', 'Уровень стресса', 'Низкий', 'Высокий', 2], ['motivation', 'Мотивация', 'Низкая', 'Высокая', 4], ['sleepq', 'Качество сна', 'Плохое', 'Отличное', 4], ['soreness', 'Мышечная болезненность', 'Нет', 'Сильная', 2], ['fatigue', 'Усталость', 'Нет', 'Сильная', 2]];
+    // у реальной команды — только то, что сохраняется в записи и что этому сотруднику можно видеть; ответы за сегодня уже подставлены
+    if (isPilot()) fields = fields.filter(function (f) { return CI_REC[f[0]] && !hiddenField(CI_REC[f[0]]); });
+    fields.forEach(function (f) { var v = was[CI_REC[f[0]]]; if (v != null) f[4] = Math.round(CI_FLIP[f[0]] ? 6 - v : v); });
     openModal('<div class="modal-head"><span class="mi">' + icon('brain') + '</span><div><h2 id="modal-title">Как вы себя чувствуете?</h2><p>' + esc(a.short) + ' · чек-ин за ' + fmtFull.format(asOfDate()) + (isPilot() ? '' : ' · демо') + '</p></div></div>' +
       '<form class="modal-body" id="ci-form">' +
-      '<div class="slider-row"><div class="top"><label for="ci-readiness">Готовность к тренировке сегодня</label><output id="ci-readiness-o" for="ci-readiness">7 / 10</output></div><input class="range" type="range" id="ci-readiness" min="0" max="10" step="1" value="7" aria-valuetext="7 из 10"><div class="ends" aria-hidden="true"><span>Совсем не готов</span><span>Полностью готов</span></div></div>' +
+      '<div class="slider-row"><div class="top"><label for="ci-readiness">Готовность к тренировке сегодня</label><output id="ci-readiness-o" for="ci-readiness">' + ready + ' / 10</output></div><input class="range" type="range" id="ci-readiness" min="0" max="10" step="1" value="' + ready + '" aria-valuetext="' + ready + ' из 10"><div class="ends" aria-hidden="true"><span>Совсем не готов</span><span>Полностью готов</span></div></div>' +
       fields.map(function (f) {
         return '<div class="slider-row"><div class="top"><label for="ci-' + f[0] + '">' + f[1] + '</label><output id="ci-' + f[0] + '-o" for="ci-' + f[0] + '">' + f[4] + ' / 5</output></div><input class="range" type="range" id="ci-' + f[0] + '" min="1" max="5" step="1" value="' + f[4] + '" aria-valuetext="' + f[4] + ' из 5"><div class="ends" aria-hidden="true"><span>' + f[2] + '</span><span>' + f[3] + '</span></div></div>';
       }).join('') +
-      '<div class="grid g-3" style="gap:12px"><div class="field"><label for="ci-sleeph">Сон, часов</label><input class="input" id="ci-sleeph" type="text" inputmode="decimal" maxlength="5" autocomplete="off" placeholder="напр., 7,5"></div>' +
-      '<div class="field"><label for="ci-rpe">Вчера: RPE 0–10</label><input class="input" id="ci-rpe" type="number" min="0" max="10" step="1" inputmode="numeric" placeholder="тяжесть"></div>' +
-      '<div class="field"><label for="ci-dur">Вчера: минут</label><input class="input" id="ci-dur" type="number" min="0" max="600" step="5" inputmode="numeric" placeholder="0 — отдых"></div></div>' +
+      '<div class="grid g-3" style="gap:12px"><div class="field"><label for="ci-sleeph">Сон, часов</label><input class="input" id="ci-sleeph" type="text" inputmode="decimal" maxlength="5" autocomplete="off" placeholder="напр., 7,5" value="' + (was.sleep_hours != null ? String(was.sleep_hours).replace('.', ',') : '') + '"></div>' +
+      (loadOn ? '<div class="field"><label for="ci-rpe">Вчера: RPE 0–10</label><input class="input" id="ci-rpe" type="number" min="0" max="10" step="1" inputmode="numeric" placeholder="тяжесть"></div>' +
+      '<div class="field"><label for="ci-dur">Вчера: минут</label><input class="input" id="ci-dur" type="number" min="0" max="600" step="5" inputmode="numeric" placeholder="0 — отдых"></div>' : '') + '</div>' +
       '<span class="err" id="ci-err" role="alert"></span>' +
-      '<div class="field"><label for="ci-note">Комментарий (по желанию)</label><textarea class="textarea" id="ci-note" maxlength="300" placeholder="Что важно знать специалисту сегодня?"></textarea></div>' +
-      '<div class="note">' + icon('info', 'icon-sm') + '<span>Детальные ответы видит только психолог. Тренер — обобщённый статус. Это не психологическая диагностика; при выраженном дистрессе обратитесь к специалисту.</span></div>' +
+      (noteOn ? '<div class="field"><label for="ci-note">Комментарий (по желанию)</label><textarea class="textarea" id="ci-note" maxlength="300" placeholder="Что важно знать специалисту сегодня?">' + esc(was.note || '') + '</textarea></div>' : '') +
+      '<div class="note">' + icon('info', 'icon-sm') + '<span>' + (onServer() ? 'Настроение и стресс видит только психолог. Если их нет в форме, спортсмен укажет их сам со своего телефона.' : 'Детальные ответы видит только психолог. Тренер — обобщённый статус.') + ' Это не психологическая диагностика; при выраженном дистрессе обратитесь к специалисту.</span></div>' +
       '<div class="modal-foot" style="margin-top:4px"><button class="btn btn-ghost" type="button" data-close>Отмена</button><button class="btn btn-primary" type="submit">' + icon('check', 'icon-sm') + 'Сохранить чек-ин</button></div></form>', {
       mount: function (m) {
         fields.concat([['readiness', '', '', '', 7, 10]]).forEach(function (f) {
@@ -3206,7 +3428,8 @@
           e.preventDefault();
           var errEl = m.querySelector('#ci-err');
           function val(id, lo, hi, label) {
-            var el = m.querySelector(id), v = String(el.value).trim().replace(',', '.');
+            var el = m.querySelector(id), v = el ? String(el.value).trim().replace(',', '.') : null;
+            if (v === null) return null;
             if (v === '') { el.removeAttribute('aria-invalid'); return null; }
             var x = Number(v);
             if (!(x >= lo && x <= hi)) { el.setAttribute('aria-invalid', 'true'); el.focus(); throw new Error('«' + label + '»: от ' + lo + ' до ' + hi); }
@@ -3218,17 +3441,16 @@
           if (dur != null && dur > 0 && rpe == null) { errEl.textContent = 'Для вчерашней тренировки укажите RPE (0 минут — день отдыха)'; m.querySelector('#ci-rpe').focus(); return; }
           if (rpe != null && dur == null) { errEl.textContent = 'Укажите длительность вчерашней тренировки в минутах'; m.querySelector('#ci-dur').focus(); return; }
           errEl.textContent = '';
-          var entry = { ts: Date.now(), note: m.querySelector('#ci-note').value.trim().slice(0, 300), readiness: Number(m.querySelector('#ci-readiness').value) };
+          var entry = { ts: Date.now(), note: noteOn ? m.querySelector('#ci-note').value.trim().slice(0, 300) : '', readiness: Number(m.querySelector('#ci-readiness').value) };
           fields.forEach(function (f) { entry[f[0]] = Number(m.querySelector('#ci-' + f[0]).value); });
           if (sleeph != null) entry.sleeph = sleeph;
           if (dur != null) { entry.dur = dur; entry.rpe = dur === 0 ? 0 : rpe; }
           if (isPilot()) {
             var rec = pilotRec(a.id, todayISO());
-            rec.readiness = entry.readiness; rec.mood = entry.mood;
-            rec.stress = 6 - entry.stress; rec.sleep_quality = entry.sleepq;
-            rec.soreness = 6 - entry.soreness; rec.fatigue = 6 - entry.fatigue;
-            if (entry.note) rec.note = entry.note;
-            if (entry.sleeph != null) rec.sleep_hours = entry.sleeph;
+            rec.readiness = entry.readiness;
+            fields.forEach(function (f) { rec[CI_REC[f[0]]] = CI_FLIP[f[0]] ? 6 - entry[f[0]] : entry[f[0]]; });
+            if (entry.note) rec.note = entry.note; else if (noteOn) delete rec.note;
+            if (entry.sleeph != null) rec.sleep_hours = entry.sleeph; else delete rec.sleep_hours;
             if (entry.dur != null) {
               var yd = new Date(asOfDate()); yd.setDate(yd.getDate() - 1);
               var yr = pilotRec(a.id, model.isoOf(yd));
@@ -3243,7 +3465,7 @@
           logEvent('checkin', 'Заполнен чек-ин: ' + a.short + ' · готовность ' + entry.readiness + '/10' + (isPilot() ? ' · ' + todayISO() : ''));
           save(); rebuild(); closeModal(); render();
           var s2 = snapOf(byId(a.id));
-          toast(s2.fc ? 'Чек-ин сохранён · прогноз на завтра ' + num(s2.fc.value, 1) + ' / 10' : 'Чек-ин сохранён');
+          toast(s2.fc && !onServer() ? 'Чек-ин сохранён · прогноз на завтра ' + num(s2.fc.value, 1) + ' / 10' : 'Чек-ин сохранён');
         });
       }
     });
@@ -3272,8 +3494,8 @@
       '<div class="modal-foot"><button class="btn btn-ghost" type="button" data-close>Отмена</button><button class="btn btn-danger" type="button" id="do-reset">Сбросить</button></div>', {
       mount: function (m) {
         m.querySelector('#do-reset').addEventListener('click', function () {
-          var keepTheme = state.theme;
-          state = defaults(); state.theme = keepTheme;
+          var keepTheme = state.theme, keepTeam = state.team;
+          state = defaults(); state.theme = keepTheme; state.team = keepTeam;
           save();
           logEvent('system', 'Сброс демо-данных кабинета');
           rebuild(); applyTheme(); closeModal(); render(); toast('Демо-данные сброшены');
@@ -3295,15 +3517,16 @@
     });
   }
   function profilePopover(btn) {
-    var html = '<h3>' + (isPilot() ? 'Кто работает на устройстве' : 'Роль в демо-кабинете') + '</h3>' + Object.keys(ROLES).map(function (k) {
+    var html = '<h3>' + (onServer() ? 'Ваша роль в команде' : isPilot() ? 'Кто работает на устройстве' : 'Роль в демо-кабинете') + '</h3>' + (onServer() ? SRV.roles() : Object.keys(ROLES)).map(function (k) {
       var r = who(k);
       return '<button class="menu-item" type="button" role="menuitemradio" aria-checked="' + (state.role === k) + '" data-role="' + k + '"><span class="avatar ' + avClass(k) + '" style="width:30px;height:30px;font-size:11px">' + esc(r.initials) + '</span><span><b style="font-weight:600">' + esc(r.name) + '</b><span class="sub">' + (r.unnamed ? 'имя не указано' : esc(r.title)) + '</span></span>' + (state.role === k ? icon('check', 'icon-sm tick') : '') + '</button>';
     }).join('') + '<div class="menu-sep"></div>' +
-      (isPilot() ? '<button class="menu-item" type="button" role="menuitem" data-action="staff">' + icon('users', 'icon-sm') + 'Имена сотрудников</button>' : '') +
+      (isPilot() && !SERVER ? '<button class="menu-item" type="button" role="menuitem" data-action="staff">' + icon('users', 'icon-sm') + 'Имена сотрудников</button>' : '') +
+      '<button class="menu-item" type="button" role="menuitem" data-action="theme">' + (document.documentElement.getAttribute('data-theme') === 'dark' ? icon('sun', 'icon-sm') + 'Светлая тема' : icon('moon', 'icon-sm') + 'Тёмная тема') + '</button>' +
       '<a class="menu-item" href="#/settings" role="menuitem">' + icon('settings', 'icon-sm') + 'Настройки</a>' +
       '<a class="menu-item" href="#/help" role="menuitem">' + icon('help', 'icon-sm') + 'Помощь и поддержка</a>' +
       '<a class="menu-item" href="/" role="menuitem">' + icon('home', 'icon-sm') + 'На сайт</a>' +
-      '<button class="menu-item" type="button" role="menuitem" data-action="signout">' + icon('logout', 'icon-sm') + 'Выйти' + (state.profile ? ' (' + esc(state.profile.name.split(' ')[0]) + ')' : '') + '</button>';
+      (SERVER ? SRV.profileItems() : '<button class="menu-item" type="button" role="menuitem" data-action="signout">' + icon('logout', 'icon-sm') + 'Выйти' + (state.profile ? ' (' + esc(state.profile.name.split(' ')[0]) + ')' : '') + '</button>');
     openPopover(btn, html, {
       mount: function (p) {
         p.addEventListener('click', function (e) {
@@ -3331,7 +3554,7 @@
         p.setAttribute('aria-label', 'Уведомления');
         p.addEventListener('click', function (e) {
           var b = e.target.closest('[data-note]');
-          if (b) { var n = notes[Number(b.getAttribute('data-note'))]; if (state.read.indexOf(n.id) < 0) state.read.push(n.id); save(); closePopover(); updateShell(); n.go(); return; }
+          if (b) { var n = notes[Number(b.getAttribute('data-note'))]; if (state.read.indexOf(n.id) < 0) state.read.push(n.id); state.read = state.read.slice(-200); save(); closePopover(); updateShell(); n.go(); return; }
           if (e.target.closest('[data-readall]')) { notes.forEach(function (n) { if (state.read.indexOf(n.id) < 0) state.read.push(n.id); }); state.read = state.read.slice(-200); save(); closePopover(); updateShell(); toast('Все уведомления прочитаны'); }
         });
       }
@@ -3344,8 +3567,7 @@
         p.addEventListener('change', function (e) {
           var c = e.target.getAttribute('data-col'); if (!c) return;
           state.cols[c] = e.target.checked; save();
-          var tw = document.getElementById('ath-table');
-          if (tw) { var t = team(); var rows = sortRows(filterRows(t.list, state.filter)); if (ui.q) { var q = ui.q.toLowerCase(); rows = rows.filter(function (x) { return (x.a.short + ' ' + x.a.posName + ' ' + x.a.num).toLowerCase().indexOf(q) > -1; }); } tw.innerHTML = teamTable(rows, state.cols, { sortable: true }); }
+          drawAthletes();
         });
       }
     });
@@ -3354,12 +3576,12 @@
   /* ======================= Command palette ======================= */
   function cmdk() {
     var pages = Object.keys(PAGES).filter(pageAllowed).map(function (k) { return { type: 'page', label: PAGES[k][0], sub: 'Раздел', run: function () { go(k); } }; });
-    var actions = [
+    var isAdmin = state.role === 'admin';
+    var actions = (isAdmin ? [] : [
       { type: 'act', label: 'Создать отчёт', sub: 'Действие', run: reportModal },
-      { type: 'act', label: 'Добавить спортсмена', sub: 'Действие', run: addAthleteModal },
-      { type: 'act', label: 'Переключить тему', sub: 'Действие', run: toggleTheme }
-    ];
-    var people = model.athletes.map(function (a) { var s = snapOf(a); return { type: 'person', a: a, label: a.short, sub: a.posName + ' · № ' + a.num + ' · ' + STATUS[s.status][1], run: function () { openAthlete(a.id); } }; });
+      { type: 'act', label: 'Добавить спортсмена', sub: 'Действие', run: addAthleteModal }
+    ]).concat([{ type: 'act', label: 'Переключить тему', sub: 'Действие', run: toggleTheme }]);
+    var people = (isAdmin ? [] : model.athletes).map(function (a) { var s = snapOf(a); return { type: 'person', a: a, label: a.short, sub: a.posName + ' · № ' + a.num + ' · ' + STATUS[s.status][1], run: function () { openAthlete(a.id); } }; });
     var sel = 0, items = [];
     var m = openModal('<div class="cmdk-input">' + icon('search') + '<label class="sr-only" for="cmdk-q">Поиск</label><input id="cmdk-q" type="search" placeholder="Найти спортсмена, раздел или действие…" autocomplete="off" role="combobox" aria-expanded="true" aria-controls="cmdk-list"><span class="kbd">Esc</span></div><div class="cmdk-list" id="cmdk-list" role="listbox" aria-label="Результаты"></div><div class="cmdk-foot"><span><span class="kbd">↑</span><span class="kbd">↓</span> выбор</span><span><span class="kbd">Enter</span> открыть</span></div>', { cls: 'cmdk', focus: '#cmdk-q' });
     m.querySelector('.modal-close').remove();
@@ -3401,14 +3623,16 @@
   function toggleTheme() {
     var cur = document.documentElement.getAttribute('data-theme');
     state.theme = cur === 'light' ? 'dark' : 'light';
-    save(); applyTheme(); render();
+    closePopover(); save(); applyTheme(); render();
   }
   function decide(id, status) {
-    if (status === 'undo') delete state.decisions[id];
-    else state.decisions[id] = { status: status, ts: Date.now(), by: who(state.role).name + ' (' + who(state.role).title.toLowerCase() + ')' };
+    var d = decisions();
+    if (status === 'undo') delete d[id];
+    else d[id] = { status: status, ts: Date.now(), by: who(state.role).name + ' (' + who(state.role).title.toLowerCase() + ')' };
     var rec = buildRecs().filter(function (r) { return r.id === id; })[0];
     logEvent('decision', (status === 'accepted' ? 'Согласована' : status === 'declined' ? 'Отклонена' : 'Отменено решение по') + ' рекомендация «' + (rec ? rec.title : id) + '»' + (rec && rec.a ? ' · ' + rec.a.short : ''));
-    save(); render();
+    save(); if (onServer()) savePilot();
+    render();
     toast(status === 'accepted' ? 'Рекомендация согласована и записана в журнал' : status === 'declined' ? 'Рекомендация отклонена' : 'Решение отменено');
   }
 
@@ -3427,7 +3651,7 @@
       else if (a === 'theme') toggleTheme();
       else if (a === 'cols') colsPopover(act);
       else if (a === 'reset') confirmReset();
-      else if (a === 'print') { logEvent('report', 'Печать / PDF: ' + (current.page === 'twin' ? 'отчёт по спортсмену' : PAGES[current.page][0])); window.print(); }
+      else if (a === 'print') { logReport('print', 'Печать / PDF: ' + (current.page === 'twin' ? 'отчёт по спортсмену' : PAGES[current.page][0])); window.print(); }
       else if (a === 'workspace') workspacePopover(act);
       else if (a === 'athlete-link') athleteLinkModal(act.getAttribute('data-id'));
       else if (a === 'team-links') teamLinksModal();
@@ -3442,11 +3666,10 @@
       else if (a === 'pilot-clear') confirmPilotClear();
       else if (a === 'invite') inviteModal();
       else if (a === 'audit-export') {
-        saveCSV([['Время', 'Категория', 'Событие', 'Кто', 'Роль']].concat(allAudit().map(function (e) {
-          return [new Date(e.ts).toISOString().replace('T', ' ').slice(0, 16), (AUDIT_KINDS[e.kind] || ['', 'Событие'])[1], e.text, e.by, e.role];
-        })), 'ai-sports_audit.csv');
+        if (onServer()) { SRV.exportAudit(); return; }
+        saveAudit(allAudit());
         logEvent('report', 'Выгружен журнал аудита в CSV');
-        render(); toast('Журнал аудита скачан');
+        render();
       }
       else if (a === 'audit-clear') { state.audit = []; save(); render(); toast('Ваши события очищены — демо-история осталась'); }
       else if (a === 'csv-template') { saveCSV(templateRows(), 'ai-sports_shablon.csv'); toast('Шаблон скачан: 3 вымышленных спортсмена, 84 дня'); }
@@ -3486,7 +3709,7 @@
     var rs = t.closest('[data-role-set]');
     if (rs) { setRole(rs.getAttribute('data-role-set')); return; }
     var je = t.closest('[data-jedit]');
-    if (je) { journalEditModal(je.getAttribute('data-jid'), je.getAttribute('data-jedit')); return; }
+    if (je) { journalEditModal(je.getAttribute('data-jid'), je.getAttribute('data-jedit'), je.hasAttribute('data-jadd')); return; }
     var jd = t.closest('[data-jdel]');
     if (jd) { journalDeleteModal(jd.getAttribute('data-jid'), jd.getAttribute('data-jdel')); return; }
     var wg = t.closest('[data-ws-go]');
@@ -3534,12 +3757,49 @@
   if (kh && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)) kh.textContent = '⌘ K';
   document.querySelectorAll('[data-year]').forEach(function (el) { el.textContent = String(new Date().getFullYear()); });
 
+  window.addEventListener('storage', function (e) { if (e.key) syncFromStorage(e.key); });
+  // вкладка могла быть «заморожена» и не получить событие — сверяемся при возврате к ней
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) syncFromStorage(PSTORE); });
+  window.addEventListener('pageshow', function (e) { if (e.persisted) syncFromStorage(PSTORE); });
+
   window.addEventListener('hashchange', function () {
-    if (handleIncomingHash()) { render(); return; }
+    if (BROKEN) return;
+    if (handleIncomingHash()) { if (!(SERVER && gate)) render(); return; }
+    if (SERVER && gate) return;             // открыт экран входа: страница откроется после него
     closeDrawer(true); closePopover(); render(); view.focus({ preventScroll: true }); window.scrollTo(0, 0);
   });
+
+  /* ======================= Запуск ======================= */
+  /* Команда закрыта (выход, конец сеанса, другая команда): на странице не должно остаться её данных */
+  function leaveTeam() {
+    pilot = null; ui.q = ''; ui.plan = null;
+    closeAll(); rebuild(); view.innerHTML = ''; updateShell();
+  }
+  if (SERVER && !BROKEN) {
+    SRV = window.ASPServerUI({
+      api: window.ASP_CONFIG.api, view: view, ROLES: ROLES, CX: CX,
+      get pilot() { return pilot; }, set pilot(p) { pilot = p; },
+      get state() { return state; }, get model() { return model; }, get current() { return current; },
+      esc: esc, icon: icon, num: num, plural: plural, toast: toast, avatar: avatar, avClass: avClass, initialsOf: initialsOf,
+      fmtTime: fmtTime, agoText: agoText, isoOf: function (d) { return model.isoOf(d); }, byId: byId, copyText: copyText,
+      save: save, savePilot: savePilot, isPilot: isPilot, rebuild: rebuild, render: render, refresh: refresh, leaveTeam: leaveTeam,
+      asOf: asOfDate, openModal: openModal, closeModal: closeModal, closePopover: closePopover, closeAll: closeAll, overlayOpen: overlayOpen,
+      openWelcome: openWelcome, closeWelcome: closeWelcome, paintTeam: paintTeam, footerStrip: footerStrip, pageHead: pageHead,
+      parseRoster: parseRoster, rosterAthletes: rosterAthletes, checkinBase: checkinBase, recordCount: pilotRecordCount,
+      loadLocalTeam: loadPilot, forgetLocalTeam: function () { try { localStorage.removeItem(PSTORE); } catch (e) { /* noop */ } },
+      sanitizeBackup: sanitizeBackup, restoreHtml: restoreHtml, mountRestore: mountRestore,
+      consentOf: consentOf, consentPanel: consentPanel, auditMatch: auditMatch, auditSeg: auditSeg, auditRow: auditRow, saveAudit: saveAudit,
+      modelVersion: function () { return ML && ML.models ? ML.models.injury.version : '—'; }
+    });
+  }
   applyTheme();
-  handleIncomingHash();
-  render();
-  if (!hasProfile()) welcomeScreen();
+  if (BROKEN) {
+    openWelcome('<h1 id="wc-title">Не удалось загрузить кабинет</h1><p class="wc-sub">Проверьте интернет и обновите страницу.</p><button class="btn btn-primary btn-lg btn-block" type="submit">Обновить</button>')
+      .addEventListener('submit', function (e) { e.preventDefault(); location.reload(); });
+  } else if (SERVER) SRV.start();
+  else {
+    handleIncomingHash();
+    render();
+    if (!hasProfile()) welcomeScreen();
+  }
 })();

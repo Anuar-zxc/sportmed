@@ -42,6 +42,9 @@ jobs:
       - name: Модели — паритет браузера и Python
         run: python ml/verify_js.py
 
+      - name: Обмен кабинета с сервером
+        run: node --test tests/sync.test.js
+
       - name: Сквозные тесты в браузере (CSP как в продакшене)
         run: python tests/e2e.py
 
