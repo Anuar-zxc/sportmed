@@ -544,3 +544,7 @@ h1, h2, h3, .title-xl, .title-l, .title-m, .brand-text b { font-family: var(--fo
 ::selection { background: rgba(73, 224, 190, 0.42); }
 .prose .summary { background: var(--panel); border-color: var(--edge); box-shadow: var(--shadow-1); border-radius: 30px; padding: 24px 28px; }
 .prose .summary .eyebrow { color: var(--text); font-size: 16px; }
+
+/* Печать всегда светлая, даже если включена тёмная тема */
+@media print { [data-theme="dark"] { --bg: #fff; --panel: #fff; --panel-2: #f6f6f5; --panel-3: #ececea; --line: #e2e2df; --line-strong: #c9c9c5; --text: #121316; --text-2: #3b3d44; --muted: #55585f; --violet: #1f35c8; --edge: #e2e2df; color-scheme: light; } }
+.theme-toggle { flex: none; } .theme-toggle .icon { width: 19px; height: 19px; }

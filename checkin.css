@@ -43,3 +43,5 @@
 .ci-scale button[aria-checked="true"] { background: var(--inv); color: var(--on-inv); box-shadow: none; }
 [data-scale][data-max="5"] .ci-scale { gap: 14px; } [data-scale][data-max="5"] .ci-scale button { font-size: 19px; }
 [data-day][aria-checked="true"] { background: var(--inv) !important; color: var(--on-inv) !important; box-shadow: none !important; }
+
+.ci-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }

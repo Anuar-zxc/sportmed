@@ -1006,6 +1006,45 @@ def band_lost_connection_during_measure(b):
     pg.close()
 
 
+@test
+def theme_toggle_whole_site(b):
+    """Тёмная тема: включается в шапке лендинга, держится после перезагрузки, на других страницах и в кабинете."""
+    for mobile in (False, True):
+        pg = Page(b, mobile=mobile)
+        theme = lambda: pg.p.evaluate("() => document.documentElement.getAttribute('data-theme')")
+        pg.go("/", 300)
+        assert theme() == "light"
+        pg.p.click(".theme-toggle")
+        assert theme() == "dark"
+        assert pg.p.evaluate("() => getComputedStyle(document.body).backgroundColor") == "rgb(14, 15, 18)"
+        assert pg.p.evaluate("() => document.querySelector('meta[name=theme-color]').content") == "#0e0f12"
+        for path in ("/", "/science", "/privacy", "/checkin", "/app#/overview"):
+            pg.go(path, 300)
+            assert theme() == "dark", path
+            assert pg.p.evaluate("() => document.documentElement.scrollWidth <= innerWidth"), path
+        # в кабинете тема меняется и с телефона — через меню профиля
+        pg.p.click("[data-action='profile']")
+        pg.p.click(".menu-item[data-action='theme']")
+        assert theme() == "light" and not pg.p.query_selector(".menu-item[data-action='theme']")
+        pg.p.click("[data-action='profile']")
+        pg.p.click(".menu-item[data-action='theme']")
+        assert theme() == "dark"
+        pg.go("/checkin", 300)
+        pg.p.click(".theme-toggle")
+        pg.go("/", 300)
+        assert theme() == "light"
+        pg.check_clean()
+        pg.close()
+
+    pg = Page(b, no_profile=True)  # первый визит: выбор темы на сайте не ломает вход в кабинет
+    pg.go("/", 300)
+    pg.p.click(".theme-toggle")
+    pg.go("/app", 300)
+    assert pg.p.evaluate("() => document.documentElement.getAttribute('data-theme')") == "dark"
+    pg.check_clean()
+    pg.close()
+
+
 def main():
     flt = sys.argv[1] if len(sys.argv) > 1 else ""
     todo = [t for t in TESTS if flt in t.__name__]
