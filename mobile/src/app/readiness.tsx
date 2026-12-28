@@ -5,7 +5,7 @@ import { GradientHero } from '@/ui/visuals';
 import { MetricFill } from '@/ui/MetricFill';
 import { usePalette } from '@/ui/theme';
 import { demo } from '@/data/demo';
-import { QUESTIONS, answerText, readinessOf, useMorning } from '@/data/checkin';
+import { COMPLAINT, QUESTIONS, answerText, complaint, healthNote, readinessOf, useMorning } from '@/data/checkin';
 import { hours, last7Days } from '@/data/dates';
 import { useMine } from '@/data/link';
 import { STATUS } from '@/data/team';
@@ -20,6 +20,7 @@ export default function Readiness() {
   const past: (number | null)[] = a ? a.days.slice(-7).map((d) => d.readiness) : Array(7).fill(null);
   const week = sample ? demo.week.map((v) => v * 10) : [...past.slice(0, 6), own ?? past[6]];
   const days = last7Days(), load = a ? a.days.slice(-7).reduce((x, d) => x + (d.load ?? 0), 0) : 0;
+  const sick = complaint(m.health);
   const flags = a?.now.flags ?? [], fc = a?.now.fc;
   return (
     <View style={{ flex: 1, backgroundColor: P.bg }}>
@@ -32,7 +33,7 @@ export default function Readiness() {
             <Txt v="num88">{value ?? '—'}</Txt>
             <Txt v="body" white style={{ marginBottom: 8 }}>/100</Txt>
           </View>
-          <Chip kind="onGradient" title={sample ? demo.readinessNote : value == null ? 'нужен чек-ин' : a?.now.readiness === value ? STATUS[a!.now.status] : 'по чек-ину'} />
+          <Chip kind="onGradient" title={sample ? demo.readinessNote : sick ? sick.chip : value == null ? 'нужен чек-ин' : a?.now.readiness === value ? STATUS[a!.now.status] : 'по чек-ину'} />
         </View>
         <Spacer h={60} />
         {sample ? <SampleNote /> : null}
@@ -48,9 +49,10 @@ export default function Readiness() {
         ) : (
           <>
             <Glass radius={24} style={{ padding: 18, gap: 12, marginTop: -6 }}>
+              {sick ? <View style={{ flexDirection: 'row', gap: 12 }}><Icon name="hand" size={20} /><View style={{ flex: 1, gap: 2 }}><Txt v="body">{healthNote(m.health).slice(COMPLAINT.length)}</Txt><Txt v="caption">{sick.text}</Txt></View></View> : null}
               {a?.now.signal ? <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}><Icon name="warn" size={20} /><Txt v="body" style={{ flex: 1 }}>{a.now.signal}</Txt></View> : null}
               {flags.map((f) => <View key={f.k} style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}><Icon name="spark" size={18} /><Txt v="text" tone="ink" style={{ flex: 1 }}>{f.t}</Txt></View>)}
-              {!flags.length ? <Txt v="text" tone="ink">{value == null ? 'Пройдите чек-ин — здесь появится разбор' : a ? 'Тревожных признаков нет' : 'Разбор появится, когда ответит сервер'}</Txt> : null}
+              {!flags.length && !sick ? <Txt v="text" tone="ink">{value == null ? 'Пройдите чек-ин — здесь появится разбор' : a ? 'Тревожных признаков нет' : 'Разбор появится, когда ответит сервер'}</Txt> : null}
             </Glass>
             {fc ? (
               <Glass radius={24} style={{ padding: 18, gap: 4 }}>

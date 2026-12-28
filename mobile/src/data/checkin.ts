@@ -58,7 +58,6 @@ export const getMorning = () => dayOf(journalStore.get(), dayKey());
 export function useMorning() { return dayOf(journalStore.use(), dayKey()); }
 const updateDay = (key: string, patch: Partial<Morning>) => journalStore.set({ ...journalStore.get(), [key]: { ...dayOf(journalStore.get(), key), ...patch } });
 export const updateMorning = (patch: Partial<Morning>) => updateDay(dayKey(), patch);
-export const morningDone = (m: Morning) => (m.checkinAt ? 1 : 0) + (m.ecgAt ? 1 : 0);
 export const addTraining = (t: Training, key = dayKey()) => updateDay(key, { trainings: [...dayOf(journalStore.get(), key).trainings, t] });
 export const removeTraining = (key: string, t: number) => updateDay(key, { trainings: dayOf(journalStore.get(), key).trainings.filter((x) => x.t !== t) });
 
@@ -95,4 +94,10 @@ export const isRedNote = (note?: string | null) => !!note?.startsWith(COMPLAINT)
 export function dayTraining(list: Training[]): { minutes: number; rpe: number } | null {
   const minutes = list.reduce((a, t) => a + t.minutes, 0);
   return minutes ? { minutes: Math.min(600, minutes), rpe: Math.round((list.reduce((a, t) => a + loadOf(t), 0) / minutes) * 10) / 10 } : null;
+}
+/** Жалоба важнее расчёта: сайт считает готовность по шкалам и о боли из комментария не знает. */
+export function complaint(h: Health | null): { chip: string; text: string } | null {
+  if (!h) return null;
+  if (isRed(h)) return { chip: 'не тренируйтесь', text: 'Сразу скажите врачу команды. Если плохо прямо сейчас — звоните 103' };
+  return h.part === 'none' ? { chip: 'есть жалоба', text: 'Вы ответили, что не можете тренироваться. Решение — за врачом' } : { chip: 'есть жалоба', text: 'Жалобу увидит врач. Дождитесь его решения о нагрузке' };
 }

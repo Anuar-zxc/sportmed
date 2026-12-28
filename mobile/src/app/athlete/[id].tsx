@@ -44,7 +44,7 @@ function Hero({ a }: { a: Row }) {
     <GradientCard metric="readiness" radius={32} style={{ padding: 20, gap: 8 }}>
       <Txt v="body" white>Готовность сегодня</Txt>
       <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 6 }}><Txt v="num88">{readiness ?? '—'}</Txt>{readiness == null ? null : <Txt v="body" white style={{ marginBottom: 8 }}>/100</Txt>}</View>
-      <Chip kind="onGradient" title={STATUS[status]} />
+      <Chip kind="onGradient" title={a.today.note?.startsWith(COMPLAINT) ? (isRedNote(a.today.note) ? 'опасный симптом' : 'есть жалоба') : STATUS[status]} />
       {fc ? <Txt v="caption" white>{`Прогноз на завтра: около ${Math.round(fc.value * 10)}`}</Txt> : null}
     </GradientCard>
   );

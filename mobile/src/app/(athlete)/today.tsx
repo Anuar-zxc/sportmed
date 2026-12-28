@@ -5,7 +5,7 @@ import { Chip, Glass, GradientCard, Icon, IconTile, SampleNote, Screen, Txt } fr
 import { ON_GRADIENT, R, type MetricKey } from '@/ui/tokens';
 import { demo } from '@/data/demo';
 import { useBand } from '@/band';
-import { morningDone, readinessOf, useMorning } from '@/data/checkin';
+import { complaint, readinessOf, useMorning } from '@/data/checkin';
 import { useMine } from '@/data/link';
 import { STATUS } from '@/data/team';
 import { SyncNote } from '@/ui/SyncNote';
@@ -96,9 +96,10 @@ export default function Today() {
   const week = useWeekly();
   const trained = m.trainings.at(-1);
   /* Готовность — ответ на первый вопрос чек-ина. Сигнал и статус считаются по всей истории, как на сайте. */
+  const sick = complaint(m.health);
   const hero = sample ? { title: 'Готовность', value: demo.readiness, chip: demo.readinessNote, text: demo.plan }
-    : { title: 'Готовность', value: ready, chip: ready == null ? 'нужен чек-ин' : mine?.now.readiness === ready ? STATUS[mine.now.status] : 'по чек-ину',
-      text: ready == null ? 'Минута на вопросы — и посчитаем' : (mine?.now.readiness === ready && mine.now.signal) || 'По вашему ответу. Решение о тренировке — за тренером и врачом' };
+    : { title: 'Готовность', value: ready, chip: sick ? sick.chip : ready == null ? 'нужен чек-ин' : mine?.now.readiness === ready ? STATUS[mine.now.status] : 'по чек-ину',
+      text: sick ? sick.text : ready == null ? 'Минута на вопросы — и посчитаем' : (mine?.now.readiness === ready && mine.now.signal) || 'По вашему ответу. Решение о тренировке — за тренером и врачом' };
   return (
     <Screen padBottom={120} style={{ gap: 20 }}>
       <View style={st.head}>
@@ -132,14 +133,14 @@ export default function Today() {
 
       <View style={st.section}>
         <Txt v="body" style={{ flex: 1 }}>Утро</Txt>
-        <Txt v="caption">{morningDone(m)} из 2</Txt>
+        <Txt v="caption">{(did ? 1 : 0) + (m.ecgAt ? 1 : 0)} из 2</Txt>
       </View>
 
       <View style={st.pair}>
         <Pressable style={{ flex: 1 }} accessibilityRole="button" accessibilityLabel={did ? 'Чек-ин, готово' : 'Чек-ин, 1 минута'} onPress={() => router.push('/checkin/1')}>
           <Glass style={st.task}>
             <View style={st.taskTop}><IconTile icon="clip" dark /><Icon name={did ? 'check' : 'chev'} size={18} /></View>
-            <View style={{ gap: 2 }}><Txt v="body">Чек-ин</Txt><Txt v="caption">{m.checkinAt ? `готово · ${hhmm(m.checkinAt)}` : did ? 'готово · с сайта' : '1 минута'}</Txt></View>
+            <View style={{ gap: 2 }}><Txt v="body">Чек-ин</Txt><Txt v="caption">{m.checkinAt ? `готово · ${hhmm(m.checkinAt)}` : did ? 'готово' : '1 минута'}</Txt></View>
           </Glass>
         </Pressable>
         <Pressable style={{ flex: 1 }} accessibilityRole="button" accessibilityLabel={m.ecgAt ? 'ЭКГ и HRV, готово' : 'ЭКГ и HRV, 40 секунд'} onPress={() => router.push('/ecg')}>
