@@ -19,6 +19,13 @@ tags: [auth]
 - tapOn: { text: "Электронная почта", index: 1 }
 - inputText: "sim@example.com"
 - tapOn: { text: "Придумайте пароль", index: 1 }
+- waitForAnimationToEnd
+- runFlow: # iPhone предлагает придумать пароль сам
+    when: { visible: "Использовать надежный.*" }
+    commands:
+      - takeScreenshot: auth-2-strong
+      - tapOn: { point: "92%,58%" }
+      - waitForAnimationToEnd
 - inputText: "bike-in-May"
 - pressKey: Enter
 - waitForAnimationToEnd

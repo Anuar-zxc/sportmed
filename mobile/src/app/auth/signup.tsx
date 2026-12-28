@@ -24,9 +24,9 @@ export default function SignUp() {
     signUp(l.login, password).then(setErr).catch(() => setErr('Не получилось. Попробуйте ещё раз')).finally(() => setBusy(false));
   };
   return (
-    <Screen gap={20} footer={<View style={{ gap: 14 }}><FormError text={err} /><Button title={busy ? 'Отправляем код…' : 'Получить код'} disabled={busy} onPress={submit} /></View>}>
+    <Screen gap={20}>
       <TopBar title="Новый аккаунт" />
-      <Title title="Регистрация" sub="Подтвердим кодом, что номер или почта ваши" />
+      <Title title="Регистрация" sub="Подтвердим номер или почту кодом" />
       <Segmented items={[{ key: 'phone', title: 'Телефон' }, { key: 'email', title: 'Почта' }]} value={l.kind} onChange={(k) => { l.setKind(k); setErr(''); }} />
       <LoginField l={l} />
       <Field label="Придумайте пароль" secret value={password} onChangeText={setPassword} hint={`Не меньше ${MIN_PASSWORD} символов. Лучше фраза из нескольких слов`} textContentType="newPassword" autoComplete="new-password" returnKeyType="done" />
@@ -40,6 +40,8 @@ export default function SignUp() {
           <Pressable accessibilityRole="link" hitSlop={10} onPress={open('/privacy')}><Txt v="caption">Конфиденциальность</Txt></Pressable>
         </View>
       </Glass>
+      <FormError text={err} />
+      <Button title={busy ? 'Отправляем код…' : 'Получить код'} disabled={busy} onPress={submit} />
     </Screen>
   );
 }
