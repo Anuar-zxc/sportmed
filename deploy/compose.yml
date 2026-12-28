@@ -1,0 +1,110 @@
+# Сайт с базой данных. Установка и обновление — в README.md рядом.
+name: aisports
+
+x-service: &service
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  logging:
+    driver: json-file
+    options: { max-size: 10m, max-file: "5" }
+
+x-api: &api
+  <<: *service
+  image: ${COMPOSE_PROJECT_NAME:-aisports}-api
+  tmpfs: ["/tmp:size=16m"]
+  environment:
+    ASP_ORIGIN: https://${ASP_DOMAIN:?укажите адрес сайта в .env}
+    ASP_DATA_KEY_FILE: /run/secrets/data_key
+    ASP_DB_HOST: db
+    ASP_DB_NAME: aisports
+    ASP_DB_USER: aisports_app
+    ASP_DB_PASSWORD_FILE: /run/secrets/db_app_password
+    ASP_DB_OWNER: aisports_owner
+    ASP_DB_OWNER_PASSWORD_FILE: /run/secrets/db_owner_password
+
+services:
+  web:
+    <<: *service
+    image: ${COMPOSE_PROJECT_NAME:-aisports}-web
+    build: { context: .., dockerfile: deploy/web.Dockerfile }
+    user: "101:101"
+    tmpfs: ["/tmp:uid=101,gid=101,mode=1770,size=64m"]
+    ports: ["127.0.0.1:${ASP_PORT:-8080}:8080"]
+    networks: [default, front]
+    mem_limit: 192m
+    cpus: 0.5
+    pids_limit: 64
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:8080/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+
+  api:
+    <<: *api
+    build: { context: .., dockerfile: deploy/api.Dockerfile }
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    secrets: [data_key, db_app_password]
+    networks: [front, back]
+    mem_limit: 768m
+    cpus: 2
+    pids_limit: 128
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  # Обновляет таблицы перед запуском API и завершается
+  migrate:
+    <<: *api
+    build: { context: .., dockerfile: deploy/api.Dockerfile }
+    command: [python, -m, aisports, migrate]
+    restart: "no"
+    depends_on:
+      db: { condition: service_healthy }
+    secrets: [data_key, db_app_password, db_owner_password]
+    networks: [back]
+    mem_limit: 256m
+
+  db:
+    <<: *service
+    image: postgres:18.6-alpine
+    user: "70:70"
+    group_add: ["10001"]        # читать свой пароль: файлы секретов принадлежат группе 10001
+    environment:
+      POSTGRES_USER: aisports_owner
+      POSTGRES_DB: aisports
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_owner_password
+    secrets: [db_owner_password]
+    volumes: ["db:/var/lib/postgresql"]
+    tmpfs: ["/var/run/postgresql:uid=70,gid=70,mode=2775", "/tmp:size=64m"]
+    networks: [back]
+    mem_limit: 1g
+    cpus: 2
+    shm_size: 128m
+    stop_grace_period: 1m
+    healthcheck:
+      test: [CMD, pg_isready, -q, -h, /var/run/postgresql, -U, aisports_owner, -d, aisports]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+
+volumes:
+  db:
+
+# front и back без выхода в интернет: к базе обращается только API, к API — только web
+networks:
+  front: { internal: true }
+  back: { internal: true }
+
+secrets:
+  data_key: { file: "${ASP_SECRETS:-/etc/aisports}/data.key" }
+  db_app_password: { file: "${ASP_SECRETS:-/etc/aisports}/db_app_password" }
+  db_owner_password: { file: "${ASP_SECRETS:-/etc/aisports}/db_owner_password" }

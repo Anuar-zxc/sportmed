@@ -1,0 +1,7 @@
+.git
+**/.venv
+**/__pycache__
+**/node_modules
+ml/data
+ml/out
+tests/artifacts
