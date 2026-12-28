@@ -25,7 +25,7 @@
   function median(a) { var b = a.slice().sort(function (x, y) { return x - y; }); var m = Math.floor(b.length / 2); return b.length % 2 ? b[m] : (b[m - 1] + b[m]) / 2; }
   function nn(v) { return v == null || v !== v ? NaN : v; }
 
-  var POS = { gk: 'Вратарь', df: 'Защитник', mf: 'Полузащитник', fw: 'Нападающий' };
+  var POS = { gk: 'Вратарь', df: 'Защитник', mf: 'Полузащитник', fw: 'Нападающий', cf: 'Центральный нападающий' };
 
   // profile: ok | overload | sleep | hrv | recovery | nodata | lowD
   var ROSTER = [
@@ -348,7 +348,7 @@
     var initials = parts.length > 1 ? (parts[0][0] + parts[1][0]) : (parts[0] ? parts[0].slice(0, 2) : '—');
     var a = {
       id: c.id, first: parts.slice(1).join(' '), last: parts[0] || c.name, name: c.name, short: c.name,
-      initials: initials.toUpperCase(), pos: c.pos, posName: POS[c.pos] || (c.pos === 'cf' ? POS.mf : c.pos), num: c.num, age: null,
+      initials: initials.toUpperCase(), pos: c.pos, posName: POS[c.pos] || c.pos, num: c.num, age: null,
       profile: 'nodata', days: days, labs: null, prevLabs: null, labDate: null, prevLabDate: null, custom: true
     };
     applyCheckins(a, checkins[c.id]);

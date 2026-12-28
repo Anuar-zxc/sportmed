@@ -489,10 +489,15 @@
     emit();
   }
 
-  function onGone() {
+  function onGone(e) {
+    if (e && e.target && dev && e.target !== dev) return;              // отключился прежний браслет, а не текущий
     clearTimeout(timer); clearInterval(tick);
+    if (notifyCh && notifyCh.removeEventListener) notifyCh.removeEventListener('characteristicvaluechanged', onNotify);
+    var m = S.measuring;
+    if (authWait) { var w = authWait; authWait = null; w.reject(new Error('Браслет отключился во время подключения. Попробуйте ещё раз.')); }
     if (S.status !== 'idle') { S.status = 'idle'; S.measuring = null; S.hint = ''; S.error = S.error || 'Связь с браслетом потеряна. Подключите заново.'; emit(); }
     writeCh = null; notifyCh = null;
+    if (m && m.resolve) m.resolve(null);                                // замер прерван — ожидающий код не должен висеть
   }
 
   function connect() {
@@ -500,6 +505,7 @@
     S.error = ''; S.status = 'connecting'; emit();
     return root.navigator.bluetooth.requestDevice({ filters: [{ namePrefix: 'E500' }, { services: [SVC] }], optionalServices: [SVC] })
       .then(function (d) {
+        if (dev && dev !== d) dev.removeEventListener('gattserverdisconnected', onGone);
         dev = d; S.device = { name: d.name || 'E500', id: d.id }; S.unsupported = {}; S.caps = null; S.settings = null; S.history = null; S.fileDevice = null; settingsRaw = {};
         d.addEventListener('gattserverdisconnected', onGone);
         return d.gatt.connect();
@@ -512,7 +518,7 @@
         return notifyCh.startNotifications();
       })
       .then(function () {
-        var p = new Promise(function (res, rej) { authWait = { resolve: res, reject: rej }; setTimeout(function () { if (authWait) { authWait.reject(new Error('Браслет не ответил на авторизацию. Возможно, он подключён к телефону — закройте GBand.')); authWait = null; } }, 8000); });
+        var p = new Promise(function (res, rej) { var mine = authWait = { resolve: res, reject: rej }; setTimeout(function () { if (authWait === mine) { authWait.reject(new Error('Браслет не ответил на авторизацию. Возможно, он подключён к телефону — закройте GBand.')); authWait = null; } }, 8000); });
         return send(authPacket(), 'авторизация и время').then(function () { return p; });
       })
       .then(function () { S.status = 'connected'; emit(); return new Promise(function (r) { setTimeout(r, 900); }); })
@@ -543,14 +549,19 @@
     S.hint = kind === 'ecg' ? 'Коснитесь пальцем другой руки металлической части корпуса браслета и держите' : 'Не двигайте рукой — идёт замер';
     emit();
     var start = kind === 'hr' ? CMD.hrStart() : kind === 'spo2' ? CMD.spo2Start() : kind === 'ecg' ? CMD.ecgStart() : CMD.hrvStart();
-    return send(start, 'старт: ' + k.title).then(function () {
+    var mine = S.measuring;
+    return send(start, 'старт: ' + k.title).catch(function (err) {
+      if (S.measuring === mine) { S.measuring = null; S.live = null; S.hint = ''; emit(); }   // команда не ушла — кнопки замера снова доступны
+      throw err;
+    }).then(function () {
+      if (S.measuring !== mine) return null;                              // связь пропала, пока отправляли команду
       return new Promise(function (resolve) {
         tick = setInterval(emit, 1000);
         timer = setTimeout(function () { resolve(finishMeasure()); }, dur * 1000);
         S.measuring.resolve = resolve;
         // E500 молча игнорирует разовый замер HRV (проверено 04.12.2026): нет ответа за 12 с — модель его не поддерживает
         setTimeout(function () {
-          if (S.measuring && S.measuring.kind === kind && !S.measuring.replied) finishMeasure();
+          if (S.measuring === mine && !mine.replied) finishMeasure();
         }, Math.min(12, dur - 0.5) * 1000);
       });
     });
@@ -578,7 +589,7 @@
     }
     var resolve = m.resolve, replied = m.replied;
     S.measuring = null; S.live = null;
-    if (sum) { sum.t = Date.now(); sum.unit = KINDS[kind].unit; sum.title = KINDS[kind].title; S.results.unshift(sum); S.hint = ''; }
+    if (sum) { sum.t = Date.now(); sum.unit = KINDS[kind].unit; sum.title = KINDS[kind].title; S.results.unshift(sum); S.results.length = Math.min(S.results.length, 50); S.hint = ''; }
     else if (!replied) {
       S.unsupported[kind] = true;
       S.hint = 'Браслет не отвечает на замер ' + KINDS[kind].title + ' — эта модель его не поддерживает.' + (kind === 'hrv' ? ' HRV браслет считает сам ночью; чтение ночных данных — следующий шаг.' : '');
@@ -666,6 +677,7 @@
     S.fileDevice = imp.device; S.fileAt = imp.at;
     if (imp.history) S.history = imp.history;
     imp.results.forEach(function (r) { S.results.unshift(r); });
+    S.results.length = Math.min(S.results.length, 50);
     if (imp.battery != null) S.battery = imp.battery;
     if (imp.steps != null) S.steps = imp.steps;
     emit();

@@ -586,7 +586,7 @@ FAKE_E500_JS = r"""
   window.__bandTx = [];
   let hrTimer = null, spTimer = null, ecgTimer = null, k = 0;
   function push(hexs) { const v = H(hexs.padEnd(40, '0')); const dv = new DataView(v.buffer); setTimeout(() => listeners.forEach(f => f({ target: { value: dv } })), 40); }
-  const notify = { addEventListener: (t, f) => listeners.push(f), startNotifications: () => Promise.resolve() };
+  const notify = { addEventListener: (t, f) => listeners.push(f), removeEventListener: (t, f) => { const i = listeners.indexOf(f); if (i > -1) listeners.splice(i, 1); }, startNotifications: () => Promise.resolve() };
   // История (DF): записи «тег-длина-значение» блоками по 20-байтным пакетам, CRC-16/MODBUS — как у E500
   function crc(a) { let c = 0xFFFF; for (const x of a) { c ^= x; for (let j = 0; j < 8; j++) c = c & 1 ? (c >>> 1) ^ 0xA001 : c >>> 1; } return c & 0xFFFF; }
   const toHex = a => a.map(n => n.toString(16).padStart(2, '0')).join('');
@@ -641,7 +641,8 @@ FAKE_E500_JS = r"""
     return Promise.resolve();
   } };
   const svc = { getCharacteristic: (u) => Promise.resolve(u.startsWith('f0080002') ? notify : write) };
-  const dev = { name: 'E500', id: 'fake', addEventListener() {}, gatt: { connected: true, connect() { return Promise.resolve({ getPrimaryService: () => Promise.resolve(svc) }); }, disconnect() { this.connected = false; } } };
+  const gone = [];
+  const dev = window.__bandDevice = { name: 'E500', id: 'fake', addEventListener: (t, f) => { if (!gone.includes(f)) gone.push(f); }, removeEventListener() {}, gatt: { connected: true, connect() { this.connected = true; return Promise.resolve({ getPrimaryService: () => Promise.resolve(svc) }); }, disconnect() { this.connected = false; clearInterval(hrTimer); gone.slice().forEach(f => f({ target: dev })); } } };
   Object.defineProperty(navigator, 'bluetooth', { value: { requestDevice: (o) => { window.__bandFilter = o; return Promise.resolve(dev); } }, configurable: true });
 })();
 """
@@ -823,6 +824,184 @@ def landing_band_scene(b):
     pg = Page(b).go("/", 800)
     assert pg.p.locator(".bs-band img").count() == 1 and pg.p.evaluate("document.querySelector('.bs-band img').naturalWidth") > 0
     assert pg.p.locator(".bs-chip").count() == 5 and "Один браслет снимает все измерения" in pg.text("#band")
+    pg.check_clean()
+    pg.close()
+
+
+SEED_PILOT_JS = """([n, days]) => {
+  const p = JSON.parse(localStorage.getItem('asp_pilot_v1')), iso = d => d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0');
+  p.athletes = []; p.records = {};
+  for (let i = 0; i < n; i++) { const id = 'p' + i; p.athletes.push({id, name: 'Код ' + i, pos: 'fw', num: i + 1}); const r = p.records[id] = {};
+    for (let k = 0; k < days; k++) { const d = new Date(); d.setDate(d.getDate() - k);
+      r[iso(d)] = {srpe: k % 7 === 3 ? 0 : 400 + (k * 37 + i * 11) % 200, rpe: 6, sessions: 1, readiness: 5 + (k + i) % 4, fatigue: 3, soreness: 3, sleep_quality: 4, stress: 3, mood: 4, sleep_hours: 7.5}; } }
+  localStorage.setItem('asp_pilot_v1', JSON.stringify(p));
+}"""
+
+
+@test
+def cabinet_no_memory_leak(b):
+    """Переходы по разделам не копят обработчики и старые страницы в памяти."""
+    pg = Page(b)
+    pg.go("/app#/overview", 800)
+    c = pg.p.context.new_cdp_session(pg.p)
+    c.send("Performance.enable")
+
+    def lap():
+        for r in ("overview", "athletes", "twin", "band", "analytics", "overview"):
+            pg.p.evaluate("h => { location.hash = h }", "#/" + r)
+            pg.p.wait_for_timeout(120)
+        pg.p.wait_for_timeout(1200)
+        c.send("HeapProfiler.collectGarbage")
+        c.send("HeapProfiler.collectGarbage")
+        m = {x["name"]: x["value"] for x in c.send("Performance.getMetrics")["metrics"]}
+        return m["Nodes"], m["JSEventListeners"]
+    lap()
+    n1, l1 = lap()
+    for _ in range(4):
+        n2, l2 = lap()
+    assert l2 <= l1 and n2 <= n1 * 1.05, f"утечка: узлы {n1} → {n2}, обработчики {l1} → {l2}"
+    pg.check_clean()
+    pg.close()
+
+
+@test
+def pilot_big_team_is_fast(b):
+    """60 спортсменов и год записей: раздел открывается без подвисания."""
+    pg = Page(b)
+    create_pilot(pg)
+    pg.p.evaluate(SEED_PILOT_JS, [60, 365])
+    pg.go("/app#/settings")
+    pg.p.reload()
+    pg.p.wait_for_selector("#view h1", timeout=15000)
+    ms = pg.p.evaluate("""async () => { const o = {}; for (const r of ['overview', 'athletes', 'twin', 'analytics', 'reports', 'overview']) { const t = performance.now(); location.hash = '#/' + r; await new Promise(f => setTimeout(() => requestAnimationFrame(f), 0)); o[r] = Math.round(performance.now() - t); } return o; }""")
+    print("        ", ms)
+    assert max(ms.values()) < 1500, ms
+    pg.go("/app#/athletes", 300)
+    pg.p.fill("#ath-q", "код 17")
+    assert "Показано 1 из 60" in pg.text("#ath-shown") and pg.p.evaluate("document.activeElement.id") == "ath-q"
+    pg.check_clean()
+    pg.close()
+
+
+@test
+def pilot_two_tabs_keep_data(b):
+    """Две вкладки: запись из второй не затирается сохранением из первой."""
+    pg = Page(b)
+    create_pilot(pg)
+    pg.go("/app#/overview", 300)
+    p2 = pg.ctx.new_page()
+    p2.goto(BASE + "/app#/overview")
+    p2.wait_for_selector('[data-action="team-load"]')
+    p2.click('[data-action="team-load"]')
+    p2.locator("[data-tl-rpe]").first.fill("7")
+    p2.locator("[data-tl-min]").first.fill("60")
+    p2.click('#tl-form button[type="submit"]')
+    p2.wait_for_timeout(400)
+    pg.p.click('[data-action="staff"]') if pg.p.locator('[data-action="staff"]').count() else pg.go("/app#/settings", 300).p.click('[data-action="staff"]')
+    pg.p.fill("#st-coach", "Тренер Тестов")
+    pg.p.click('#st-form button[type="submit"]')
+    pg.p.wait_for_timeout(300)
+    d = pg.p.evaluate("JSON.parse(localStorage.getItem('asp_pilot_v1'))")
+    loads = [r.get("srpe") for a in d["records"].values() for r in a.values()]
+    assert 420 in loads and d["staff"]["coach"] == "Тренер Тестов", (loads, d.get("staff"))
+    pg.check_clean()
+    pg.close()
+
+
+@test
+def pilot_backup_keeps_band_data(b):
+    """Данные браслета переживают копию и восстановление; лишние поля отбрасываются."""
+    pg = Page(b)
+    create_pilot(pg)
+    band = {"hr": 64, "spo2": 97, "hrv": 82, "steps": 3333, "battery": 90, "ts": 1, "device": "SINO (E500)", "evil": "<img>",
+            "ecg": {"hr": 73, "rmssd": 82, "sdnn": 73, "qt": 372, "qrs": 64, "assessment": {"rhythm": [{"code": 11, "level": 1}], "stress": 40}},
+            "day": {"steps": 5000, "restingHr": 55, "nightTemp": 36.4, "wornHours": 20}}
+    today = pg.p.evaluate("""(band) => { const p = JSON.parse(localStorage.getItem('asp_pilot_v1')), d = new Date(), iso = d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0'); p.records[p.athletes[0].id] = {[iso]: {band}}; localStorage.setItem('asp_pilot_v1', JSON.stringify(p)); return iso; }""", band)
+    pg.p.reload()
+    pg.go("/app#/settings")
+    pg.p.click('[data-action="pilot-backup"]')
+    with pg.p.expect_download() as dl:
+        pg.p.click("#bk-save")
+    path = Path(tempfile.mkdtemp()) / "b.json"
+    dl.value.save_as(path)
+    pg.p.set_input_files("#bk-file", str(path))
+    pg.p.wait_for_selector("#modal-root", state="detached")
+    got = pg.p.evaluate("(iso) => { const p = JSON.parse(localStorage.getItem('asp_pilot_v1')); return p.records[p.athletes[0].id][iso].band; }", today)
+    want = {k: v for k, v in band.items() if k != "evil"}
+    assert got == want, got
+    pg.check_clean()
+    pg.close()
+
+
+@test
+def roles_do_not_leak_data(b):
+    """Матрица доступа соблюдается везде: карточка, двойник, отчёты, поиск."""
+    pg = Page(b)
+
+    def role(r):
+        pg.p.evaluate("r => { const s = JSON.parse(localStorage.getItem('asp_app_v1')); s.role = r; localStorage.setItem('asp_app_v1', JSON.stringify(s)); }", r)
+        pg.p.reload()
+        pg.p.wait_for_selector("#view h1")
+    pg.go("/app#/overview")
+    role("psych")
+    for path in ("overview", "athletes", "twin/a03", "reports"):
+        pg.go("/app#/" + path, 300)
+        t = pg.text()
+        assert "Риск травмы" not in t and "Запас по травме" not in t and "Риск перегрузки" not in t, f"психолог видит риск на {path}"
+    pg.go("/app#/athletes", 200).p.locator("tr[data-open]").first.click()
+    assert "Риск · 7 дн." not in pg.text(".drawer")
+    role("coach")
+    for path in ("overview", "athletes", "analytics", "recommendations", "twin/a11", "twin/a13"):
+        pg.go("/app#/" + path, 300)
+        t = pg.text()
+        assert "СРБ" not in t and "Дефицит витамина" not in t and "воспалени" not in t.lower().replace("воспалительн", ""), f"тренер видит анализы на {path}"
+    role("admin")
+    pg.p.keyboard.press("Control+k")
+    pg.p.fill("#cmdk-q", "Жаксылыков")
+    assert "Ничего не найдено" in pg.text("#cmdk-list")
+    pg.check_clean()
+    pg.close()
+
+
+@test
+def pilot_remove_athlete_and_empty_team(b):
+    """Удаление спортсмена подтверждается; пустой состав не ломает разделы; битая ссылка не роняет кабинет."""
+    pg = Page(b)
+    create_pilot(pg, "Спортсмен A")
+    pg.go("/app#/athletes", 300).p.locator("tr[data-open]").first.click()
+    pg.p.click("[data-remove]")
+    pg.p.click("#modal-root [data-close].btn")
+    assert len(pg.p.evaluate("JSON.parse(localStorage.getItem('asp_pilot_v1')).athletes")) == 1
+    pg.p.locator("tr[data-open]").first.click()
+    pg.p.click("[data-remove]")
+    pg.p.click("#ra-go")
+    assert pg.p.evaluate("JSON.parse(localStorage.getItem('asp_pilot_v1')).athletes") == []
+    for r in ("overview", "athletes", "twin", "medical", "band", "analytics", "recommendations", "reports", "settings"):
+        pg.go("/app#/" + r, 200)
+        assert "Не удалось отобразить" not in pg.text(), r
+    pg.p.evaluate("location.hash = '#/twin/%E0%A4%A'")
+    pg.p.wait_for_timeout(300)
+    assert "Цифровой двойник" in pg.text()
+    pg.check_clean()
+    pg.close()
+
+
+@test
+def band_lost_connection_during_measure(b):
+    """Связь пропала во время замера: замер завершается, повторное подключение работает."""
+    pg = Page(b)
+    pg.ctx.add_init_script(FAKE_E500_JS)
+    pg.go("/app#/band", 300)
+    pg.p.click("#band-connect")
+    pg.p.wait_for_function("() => document.getElementById('band-status').textContent === 'Подключён'", timeout=8000)
+    pg.p.wait_for_timeout(1500)
+    pg.p.evaluate("() => { window.__done = false; window.ASPBand.measure('hr', 30).then(r => { window.__done = r === null; }); return 1; }")
+    pg.p.wait_for_timeout(600)
+    pg.p.evaluate("() => window.__bandDevice.gatt.disconnect()")
+    pg.p.wait_for_function("() => window.__done === true", timeout=3000)
+    assert "потеряна" in pg.text("#band-err") and pg.p.is_visible("#band-connect")
+    pg.p.click("#band-connect")
+    pg.p.wait_for_function("() => document.getElementById('band-status').textContent === 'Подключён'", timeout=8000)
     pg.check_clean()
     pg.close()
 
