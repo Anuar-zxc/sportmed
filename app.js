@@ -3518,6 +3518,7 @@
       return '<button class="menu-item" type="button" role="menuitemradio" aria-checked="' + (state.role === k) + '" data-role="' + k + '"><span class="avatar ' + avClass(k) + '" style="width:30px;height:30px;font-size:11px">' + esc(r.initials) + '</span><span><b style="font-weight:600">' + esc(r.name) + '</b><span class="sub">' + (r.unnamed ? 'имя не указано' : esc(r.title)) + '</span></span>' + (state.role === k ? icon('check', 'icon-sm tick') : '') + '</button>';
     }).join('') + '<div class="menu-sep"></div>' +
       (isPilot() && !SERVER ? '<button class="menu-item" type="button" role="menuitem" data-action="staff">' + icon('users', 'icon-sm') + 'Имена сотрудников</button>' : '') +
+      '<button class="menu-item" type="button" role="menuitem" data-action="theme">' + (document.documentElement.getAttribute('data-theme') === 'dark' ? icon('sun', 'icon-sm') + 'Светлая тема' : icon('moon', 'icon-sm') + 'Тёмная тема') + '</button>' +
       '<a class="menu-item" href="#/settings" role="menuitem">' + icon('settings', 'icon-sm') + 'Настройки</a>' +
       '<a class="menu-item" href="#/help" role="menuitem">' + icon('help', 'icon-sm') + 'Помощь и поддержка</a>' +
       '<a class="menu-item" href="/" role="menuitem">' + icon('home', 'icon-sm') + 'На сайт</a>' +
@@ -3618,7 +3619,7 @@
   function toggleTheme() {
     var cur = document.documentElement.getAttribute('data-theme');
     state.theme = cur === 'light' ? 'dark' : 'light';
-    save(); applyTheme(); render();
+    closePopover(); save(); applyTheme(); render();
   }
   function decide(id, status) {
     var d = decisions();
