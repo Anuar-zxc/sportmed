@@ -403,9 +403,25 @@
         A.model.athletes.map(function (a) {
           var r = (A.pilot.records[a.id] || {})[today];
           return '<tr tabindex="-1" style="cursor:default"><td><span class="person">' + A.avatar(a) + '<span><b>' + esc(a.short) + '</b><span>' + esc(a.posName) + '</span></span></span></td><td class="num">' + (a.num == null ? '—' : esc(a.num)) + '</td>' +
-            '<td>' + (checked(r) ? '<span class="badge ok plain">есть</span>' : '<span class="badge mute plain">нет</span>') + '</td><td>' + (A.consentOf(a.id, 'health') ? '<span class="badge ok plain">получено</span>' : '<span class="badge warn plain">нет отметки</span>') + '</td>' +
+            '<td>' + (checked(r) ? '<span class="badge ok plain">есть</span>' : '<span class="badge mute plain">нет</span>') + '</td><td>' + CONSENT_BADGE[consentState(a.id)] + '</td>' +
             '<td class="j-actions"><button class="icon-btn" type="button" data-srv="athlete-remove" data-id="' + a.id + '" aria-label="Удалить: ' + esc(a.short) + '">' + icon('trash') + '</button></td></tr>';
         }).join('') + '</tbody></table></div></section>';
+    }
+    var CONSENT_BADGE = {
+      given: '<span class="badge ok plain">получено</span>', '': '<span class="badge warn plain">нет отметки</span>',
+      parent: '<span class="badge warn plain">нужно от родителя</span>', withdrawn: '<span class="badge bad plain">отозвано</span>'
+    };
+    /* Согласие на данные о здоровье. Спортсмен мог дать или отозвать его сам, в приложении */
+    function consentState(id) {
+      var c = (A.pilot.consents || {})[id] || {}, own = A.pilot.ownConsents[id] || {};
+      if ((own.personal && !c.personal) || (own.health && !c.health && c.adult)) return 'withdrawn';
+      return c.health ? 'given' : c.personal && !c.adult ? 'parent' : '';
+    }
+    function consentNote(id) {
+      var st = consentState(id), own = A.pilot.ownConsents[id] || {}, at = A.fmtTime.format(new Date(own.health || own.personal || 0));
+      return st === 'given' && own.health ? note('Согласие на данные о здоровье спортсмен дал в приложении: ' + at + '.', 'ok-note', 'check')
+        : st === 'parent' ? note('В приложении спортсмен указал, что ему нет 18 лет. Получите письменное согласие родителя и включите «Данные о здоровье». До этого сервер не принимает его данные из приложения.', 'warn', 'alert')
+          : st === 'withdrawn' ? note('Спортсмен отозвал согласие в приложении: ' + at + '. Удалите его из состава — вместе с профилем удалятся все записи.', 'warn', 'alert') : '';
     }
     /* Администратору сервер отдаёт только отметку, что чек-ин был */
     function checked(r) { return !!r && (r.ci || r.readiness != null); }
@@ -517,6 +533,113 @@
       dialog('trash', 'Удалить сотрудника?', esc(u.name) + ' потеряет доступ к команде. Его записи в журнале аудита останутся.', '', 'Удалить', function () { return changed(api('DELETE', '/members/' + u.id), 'Сотрудник удалён: ' + u.name); }, 'btn-danger');
     }
 
+    /* ======================= Приложение на телефоне ======================= */
+    function issues(r) { return r === 'doctor' || r === 'coach'; }       // кому сервер разрешает выдавать коды и входить в приложение
+    function untilText(ms) { return 'действует до ' + A.fmtTime.format(new Date(ms)); }
+    function codeHtml(code) { return '<b class="app-code">' + code.slice(0, 3) + ' ' + code.slice(3) + '</b>'; }
+    function phoneText(p) { return esc(p.device) + ' · на связи ' + A.agoText(p.seen); }
+    function modalHead(ic, title, sub) { return '<div class="modal-head"><span class="mi" style="background:var(--ice-soft);color:var(--ice)">' + icon(ic) + '</span><div><h2 id="modal-title">' + title + '</h2><p>' + sub + '</p></div></div>'; }
+
+    /* Телефоны спортсменов: кто вошёл, кому выдан код. Код показываем один раз — на сервере остаётся только его отпечаток */
+    function phonesModal(id) {
+      var list = id ? [A.byId(id)] : A.model.athletes, may = roles().some(issues), phones = null, codes = {};
+      A.openModal(modalHead('phone', 'Вход в приложение', id ? esc(list[0].short) : 'По личному коду, один раз на каждом телефоне') +
+        '<div class="modal-body"><div id="ph-list"><p class="muted" role="status" style="margin:0">Загружаю…</p></div>' +
+        note(may ? 'Отправьте код лично спортсмену: кто его введёт, тот увидит показатели этого спортсмена и сможет отвечать за него. Когда спортсмен войдёт с нового телефона, прежний отключится.' : 'Коды выдают врач и тренер: по коду открываются показатели здоровья. Администратор может отключить потерянный телефон.', '', 'shield') + '</div>' +
+        '<div class="modal-foot" id="ph-foot"><button class="btn btn-ghost" type="button" data-close>Готово</button></div>', {
+        cls: id ? '' : 'wide', focus: '.modal-close',
+        mount: function (m) {
+          var box = m.querySelector('#ph-list'), foot = m.querySelector('#ph-foot');
+          function row(a) {
+            var p = phones[a.id] || {}, c = codes[a.id], used = p.device || p.codeUntil;
+            function b(act, cls, text) { return '<button class="btn ' + cls + ' btn-sm" type="button" data-ph="' + act + '" data-id="' + esc(a.id) + '" aria-label="' + text + ': ' + esc(a.short) + '">' + text + '</button>'; }
+            return '<div class="link-row"><span class="person">' + A.avatar(a) + '<span><b>' + esc(a.short) + '</b><span>' + (c ? 'Код ' + untilText(c.expires) : p.device ? phoneText(p) : p.codeUntil ? 'Код выдан, ' + untilText(p.codeUntil) : 'Не подключён') + '</span></span></span>' +
+              '<span class="link-actions">' + (c ? codeHtml(c.code) + b('copy', 'btn-ghost', 'Копировать') : (may ? b('issue', 'btn-ghost', used ? 'Новый код' : 'Выдать код') : '') + (used ? b('off', 'btn-quiet', p.device ? 'Отключить' : 'Отменить код') : '')) + '</span></div>';
+          }
+          function draw() {
+            var free = list.filter(function (a) { return !(phones[a.id] || {}).device && !codes[a.id]; }), shown = list.filter(function (a) { return codes[a.id]; });
+            box.innerHTML = '<div class="links-list">' + list.map(row).join('') + '</div>';
+            foot.innerHTML = (id ? '' : (may && free.length ? '<button class="btn btn-ghost" type="button" data-ph="all">Выдать код всем без телефона (' + free.length + ')</button>' : '') +
+              (shown.length > 1 ? '<button class="btn btn-ghost" type="button" data-ph="copy-all">' + icon('link', 'icon-sm') + 'Скопировать список</button>' : '')) + '<button class="btn btn-primary" type="button" data-close>Готово</button>';
+          }
+          function issue(ids) {
+            // новый спортсмен мог ещё не дойти до сервера
+            return S.flush().then(function () { return api('POST', '/app-codes', { athletes: ids }); }).then(function (r) {
+              Object.keys(r).forEach(function (k) { codes[k] = r[k]; });
+              draw();
+              var next = box.querySelector('[data-ph="copy"][data-id="' + ids[0] + '"]');
+              if (next) next.focus();
+            });
+          }
+          m.addEventListener('click', function (e) {
+            var btn = e.target.closest('[data-ph]'), act = btn && btn.getAttribute('data-ph'), aid = btn && btn.getAttribute('data-id'), a = aid && A.byId(aid), ids;
+            if (!btn || btn.hasAttribute('aria-busy')) return;
+            if (act === 'copy') { A.copyText('AI Sports: ваш код для входа в приложение — ' + codes[aid].code + '. Код ' + untilText(codes[aid].expires) + ' и подходит только вам, никому его не передавайте.', 'Сообщение с кодом скопировано — отправьте его лично'); return; }
+            if (act === 'copy-all') { A.copyText(list.filter(function (x) { return codes[x.id]; }).map(function (x) { return x.short + ' — ' + codes[x.id].code; }).join('\n'), 'Список скопирован. Раздайте коды лично, не в общий чат'); return; }
+            if (act === 'off') {
+              dialog('phone', phones[aid].device ? 'Отключить телефон?' : 'Отменить код?', esc(a.short) + (phones[aid].device ? ' выйдет из приложения. Чтобы войти снова, понадобится новый код.' : ': выданный код перестанет работать.'), '', phones[aid].device ? 'Отключить' : 'Отменить код', function () {
+                return api('DELETE', '/phones/' + encodeURIComponent(aid)).then(function () { phonesModal(id); toast(phones[aid].device ? 'Телефон отключён' : 'Код отменён'); });
+              }, 'btn-danger');
+              return;
+            }
+            ids = act === 'all' ? list.filter(function (x) { return !(phones[x.id] || {}).device && !codes[x.id]; }).map(function (x) { return x.id; }) : [aid];
+            btn.setAttribute('aria-busy', 'true');
+            issue(ids).catch(function (x) { btn.removeAttribute('aria-busy'); toast(errText(x), 'alert'); });
+          });
+          api('GET', '/phones').then(function (r) { phones = r; draw(); }).catch(function (x) { box.innerHTML = note(esc(errText(x)), 'warn', 'alert'); });
+        }
+      });
+    }
+    /* Свой телефон. Код создаёт только сам сотрудник: по нему открывается то же, что он видит в кабинете */
+    function ownPhoneModal() {
+      function own(method) { return S.call(method, '/session/phone').catch(function (e) { if (e.code === 'signed_out') S.sync(); throw e; }); }
+      A.openModal(modalHead('phone', 'Приложение на вашем телефоне', 'В нём видно то же, что и в кабинете') +
+        '<div class="modal-body"><div id="op-box" aria-live="polite" style="display:flex;flex-direction:column;gap:14px"></div></div>' +
+        '<div class="modal-foot"><button class="btn btn-ghost" type="button" data-close>Закрыть</button><button class="btn btn-primary" type="button" id="op-code">Показать код</button></div>', {
+        focus: '#op-code',
+        mount: function (m) {
+          var box = m.querySelector('#op-box'), btn = m.querySelector('#op-code');
+          function fail(x) { box.innerHTML = note(esc(errText(x)), 'warn', 'alert'); }
+          function draw(p) {
+            box.innerHTML = p.device ? '<div class="sys-row"><span class="grow"><b>' + esc(p.device) + '</b><span>На связи ' + A.agoText(p.seen) + '</span></span><button class="btn btn-quiet btn-sm" type="button" id="op-off">Отключить</button></div>' : '<p class="muted" style="margin:0">Телефон не подключён. Откройте приложение, нажмите здесь «Показать код» и введите его на телефоне.</p>';
+            if (p.device) box.querySelector('#op-off').addEventListener('click', function () { own('DELETE').then(function () { return own('GET'); }).then(function (r) { draw(r); btn.focus(); toast('Телефон отключён'); }).catch(fail); });
+          }
+          btn.addEventListener('click', function () {
+            own('POST').then(function (r) {
+              box.innerHTML = '<p class="app-code-big">' + codeHtml(r.code) + '</p>' + note('Введите код в приложении. Он ' + untilText(r.expires) + ' и подходит один раз. Никому его не показывайте: по нему открываются данные команды.', '', 'shield');
+              btn.textContent = 'Показать новый код';
+            }).catch(fail);
+          });
+          own('GET').then(function (r) { if (!box.innerHTML) draw(r); }, fail);
+        }
+      });
+    }
+    function phoneButton(a) { return roles().some(issues) ? '<button class="btn btn-ghost btn-sm" type="button" data-srv="phones" data-id="' + esc(a.id) + '">' + icon('phone', 'icon-sm') + 'Код для приложения</button>' : ''; }
+
+    /* ======================= Решение на день ======================= */
+    var VERDICTS = [['ok', 'Допущен', 'Тренируется по плану', 'ok'], ['light', 'Снизить нагрузку', 'Тренируется легче остальных', 'warn'], ['rest', 'Отдых', 'Сегодня не тренируется', 'info'], ['doctor', 'К врачу', 'Сначала осмотр врача', 'bad']];
+    function clearanceHtml(a) {
+      var today = !A.state.offset, day = A.isoOf(A.asOf()), c = (A.pilot.clearances[a.id] || {})[day], v = c && VERDICTS.filter(function (x) { return x[0] === c.status; })[0];
+      if (!issues(A.state.role) || (!c && !today)) return '';
+      var locked = c && c.byDoctor && !has('doctor');
+      return '<div class="clearance"><div class="grow"><b>Решение на ' + (today ? 'сегодня' : 'этот день') + '</b>' +
+        (c ? '<p><span class="badge ' + v[3] + '">' + v[1] + '</span>' + (c.comment ? '<span>' + esc(c.comment) + '</span>' : '') + '</p><p class="muted">' + esc(c.by) + ' · ' + A.fmtTime.format(new Date(c.ts)) + (locked ? ' · изменить может только врач' : '') + '</p>'
+          : '<p class="muted">Пока не принято. Спортсмен увидит его в приложении</p>') + '</div>' +
+        (today && !locked ? '<button class="btn btn-ghost btn-sm" type="button" data-srv="clearance" data-id="' + esc(a.id) + '">' + (c ? 'Изменить' : 'Принять решение') + '</button>' : '') + '</div>';
+    }
+    function clearanceModal(id) {
+      var a = A.byId(id), day = A.isoOf(A.model.today), was = (A.pilot.clearances[id] || {})[day];
+      A.closeAll();
+      dialog('check', 'Решение на сегодня', esc(a.short), '<fieldset class="field role-checks"><legend class="label">Решение</legend>' + VERDICTS.concat(was ? [['', 'Без решения', 'Убрать принятое решение']] : []).map(function (x) {
+        return '<label class="check"><input type="radio" name="cl-status" value="' + x[0] + '"' + (was && was.status === x[0] ? ' checked' : '') + '><span><b>' + x[1] + '</b><span class="muted">' + x[2] + '</span></span></label>';
+      }).join('') + '</fieldset><div class="field"><label for="cl-comment">Комментарий, если нужен</label><textarea class="textarea" id="cl-comment" rows="2" maxlength="300" aria-describedby="cl-hint" placeholder="Например: без спринтов">' + esc((was && was.comment) || '') + '</textarea><span class="muted" id="cl-hint" style="font-size:12.5px">Решение и комментарий увидят спортсмен, врач и тренер</span></div>', 'Сохранить', function () {
+        var pick = document.querySelector('[name="cl-status"]:checked'), days = A.pilot.clearances[id] = A.pilot.clearances[id] || {};
+        if (!pick) throw new Error('Выберите решение');
+        if (pick.value) days[day] = { status: pick.value, comment: value('cl-comment').trim() || null, by: S.user.name, ts: Date.now() }; else delete days[day];
+        A.savePilot(); A.closeModal(); A.render(true); toast(pick.value ? 'Решение сохранено: ' + a.short : 'Решение убрано: ' + a.short);
+      });
+    }
+
     /* ======================= Меню и настройки ======================= */
     function workspaceMenu() {
       var demo = !A.isPilot();
@@ -528,7 +651,8 @@
     }
     function profileItems() {
       function item(act, ic, t) { return '<button class="menu-item" type="button" role="menuitem" data-srv="' + act + '">' + icon(ic, 'icon-sm') + t + '</button>'; }
-      return S.user ? item('password', 'lock', 'Сменить пароль') + item('signout', 'logout', 'Выйти (' + esc(firstName(S.user.name)) + ')') : item('signin', 'users', 'Войти в свою команду');
+      return S.user ? (S.teams.some(function (t) { return t.roles.some(issues); }) ? item('own-phone', 'phone', 'Приложение на телефоне') : '') + item('password', 'lock', 'Сменить пароль') +
+        item('signout', 'logout', 'Выйти (' + esc(firstName(S.user.name)) + ')') : item('signin', 'users', 'Войти в свою команду');
     }
     function toDemo() { if (!A.isPilot()) return; A.state.ws = 'demo'; A.save(); A.rebuild(); A.render(); paintStatus(); toast('Рабочее пространство: демо-команда'); }
     function toTeam(id) {
@@ -549,7 +673,7 @@
         (p ? '<div class="kv" style="margin-bottom:14px"><div><span>Спортсменов</span><b>' + p.athletes.length + '</b></div><div><span>Записей</span><b>' + num(teamSize(p)) + '</b></div></div>' : '') +
         '<div style="display:flex;flex-wrap:wrap;gap:8px">' +
         (A.isPilot()
-          ? (p.athletes.length ? b('data-action="team-links"', 'link', 'Ссылки на чек-ин') : '') + b('data-action="inbox"', 'brain', 'Ответы из мессенджера') +
+          ? (p.athletes.length ? b('data-action="team-links"', 'link', 'Ссылки на чек-ин') + (has('psych') && roles().length === 1 ? '' : b('data-srv="phones"', 'phone', 'Вход в приложение')) : '') + b('data-action="inbox"', 'brain', 'Ответы из мессенджера') +
             (has('doctor') || has('coach') || has('psych') ? b('data-action="pilot-import"', 'upload', 'Импорт истории CSV') : '') + (canImport() ? b('data-srv="import"', 'upload', 'Перенести команду из браузера') : '') +
             (has('admin') ? b('data-action="rotate-key"', 'shield', 'Сменить ключ ссылок', 'btn-quiet') : '') + b('data-srv="demo"', 'spark', 'Перейти в демо')
           : S.teams.map(function (t) { return b('data-srv="team" data-id="' + esc(t.id) + '"', 'users', 'Открыть «' + esc(t.name) + '»', 'btn-primary'); }).join('')) +
@@ -560,7 +684,7 @@
     var ACTIONS = {
       guest: guest, signin: function () { signInScreen(); }, restart: start, signout: signOut, password: passwordModal, demo: toDemo, team: toTeam,
       rename: renameModal, 'import': importModal, 'member-add': memberAdd, 'member-edit': memberEdit, 'member-link': memberLink, 'member-remove': memberRemove,
-      'audit-more': moreAudit,
+      'audit-more': moreAudit, phones: phonesModal, 'own-phone': ownPhoneModal, clearance: clearanceModal,
       'athlete-remove': function (id) { removeAthlete(A.byId(id)); },
       'roster-add': function () {
         dialog('users', 'Добавить в состав', 'Один спортсмен в строке: «код или имя; позиция; номер»', '<div class="field"><label class="sr-only" for="ra-text">Новые спортсмены</label><textarea class="textarea" id="ra-text" rows="6" placeholder="Спортсмен-01; нападающий; 7"></textarea></div>', 'Добавить', function () { addRoster(value('ra-text')); A.closeModal(); });
@@ -572,7 +696,8 @@
       canRemove: function () { return has('doctor') || has('admin'); },
       statusText: statusText, errText: errText, invites: invites, inboxModal: inboxModal, rotateModal: rotateModal, removeAthlete: removeAthlete, report: report,
       setupHtml: setupHtml, mountSetup: mountSetup, adminHtml: adminHtml, mountAdmin: mountAdmin, exportAudit: exportAudit,
-      workspaceMenu: workspaceMenu, profileItems: profileItems, teamPanel: teamPanel
+      workspaceMenu: workspaceMenu, profileItems: profileItems, teamPanel: teamPanel,
+      phoneButton: phoneButton, clearanceHtml: clearanceHtml, consentNote: consentNote, consentState: consentState
     };
   };
 })();

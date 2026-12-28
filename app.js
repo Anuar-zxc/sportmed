@@ -281,6 +281,9 @@
       ? model.athletes.filter(function (a) { var dd = a.days[a.days.length - 1]; return !dd || !(dd.well || dd.ci); }).length
       : model.athletes.filter(function (a) { return !(state.checkins[a.id] || []).length; }).length;
     if ((med || onServer()) && noCheck) notes.push({ id: 'n-check', kind: 'info', title: 'Утренний чек-ин', text: 'Не заполнили ' + noCheck + ' ' + plural(noCheck, 'спортсмен', 'спортсмена', 'спортсменов'), time: at(480), go: function () { go(med ? 'twin' : 'admin'); } });
+    if (!med && onServer()) model.athletes.filter(function (a) { return SRV.consentState(a.id) === 'withdrawn'; }).forEach(function (a) {
+      notes.unshift({ id: 'n-consent-' + a.id, kind: 'warn', title: 'Согласие отозвано: ' + a.short, text: 'Спортсмен отозвал его в приложении — удалите его данные', time: '', go: function () { state.consentAthlete = a.id; save(); go('admin'); render(); } });
+    });
     if (med && !isPilot()) notes.push({ id: 'n-report', kind: 'ok', title: 'Еженедельный отчёт готов', text: 'Состояние команды — CSV для Excel', time: 'пн', go: function () { go('reports'); } });
     if (!SERVER && isPilot() && pilotRecordCount() > 0 && (!pilot.lastBackup || Date.now() - pilot.lastBackup > 7 * 864e5)) {
       notes.unshift({ id: 'n-backup-' + new Date().toISOString().slice(0, 10), kind: 'warn', title: 'Пора сделать резервную копию', text: pilot.lastBackup ? 'Последняя копия — больше недели назад' : 'Копии ещё не было: при очистке браузера данные пропадут', time: 'сейчас', go: function () { backupModal(); } });
@@ -316,12 +319,13 @@
     var paths = '', ends = [];
     o.series.forEach(function (s, si) {
       var dpath = '', started = false;
-      s.values.forEach(function (v, i) { if (v == null) { started = false; return; } dpath += (started ? 'L' : 'M') + x(i).toFixed(1) + ' ' + y(v).toFixed(1); started = true; });
+      // h0 — точка: одиночный день между пропусками тоже должен быть виден
+      s.values.forEach(function (v, i) { if (v == null) { started = false; return; } dpath += (started ? 'L' : 'M') + x(i).toFixed(1) + ' ' + y(v).toFixed(1) + (started ? '' : 'h0'); started = true; });
       if (s.area && dpath) {
-        var first = s.values.findIndex(function (v) { return v != null; });
-        var lastI2 = s.values.length - 1;
-        while (lastI2 > 0 && s.values[lastI2] == null) lastI2--;
-        paths += '<path d="' + dpath + 'L' + x(lastI2) + ' ' + (H - pb) + 'L' + x(first) + ' ' + (H - pb) + 'Z" style="fill:' + s.color + ';opacity:.07"/>';
+        // у каждого отрезка между пропусками своя заливка
+        paths += '<path d="' + dpath.split('M').slice(1).map(function (seg) {
+          return 'M' + seg + 'L' + seg.split('L').pop().split(' ')[0] + ' ' + (H - pb) + 'L' + seg.split(' ')[0] + ' ' + (H - pb) + 'Z';
+        }).join('') + '" style="fill:' + s.color + ';opacity:.07"/>';
       }
       paths += '<path d="' + dpath + '" fill="none" style="stroke:' + s.color + '" stroke-width="' + (s.width || 2.2) + '" stroke-linecap="round" stroke-linejoin="round"' + (s.dash ? ' stroke-dasharray="5 5"' : '') + '/>';
       if (!s.dash) {
@@ -1449,13 +1453,13 @@
       '<div class="grid g-main-r">' +
         '<section class="panel twin-profile" aria-label="Профиль">' + avatar(a, 'xl') + '<h2>' + esc(a.short) + '</h2><p>' + esc(a.posName) + ' · № ' + esc(a.num) + (a.age ? ' · ' + a.age + ' лет' : '') + '</p>' + statusBadge(s.status) + radar(axes) +
           '<p style="font-size:12.5px">Шкалы 0–100 относительно личной нормы спортсмена</p></section>' +
-        '<section class="panel" aria-labelledby="today-title"><div class="panel-head"><div><h2 id="today-title">Сегодняшнее состояние</h2><p>' + fmtFull.format(asOfDate()) + '</p></div>' + (s.signal ? '<span class="badge warn">' + esc(s.signal) + '</span>' : '') + '</div><div class="panel-body" style="display:flex;flex-direction:column;gap:16px">' +
+        '<section class="panel" aria-labelledby="today-title"><div class="panel-head"><div><h2 id="today-title">Сегодняшнее состояние</h2><p>' + fmtFull.format(asOfDate()) + '</p></div>' + (s.signal ? '<span class="badge warn wrap">' + esc(s.signal) + '</span>' : '') + '</div><div class="panel-body" style="display:flex;flex-direction:column;gap:16px">' +
           (s.status === 'nodata' ? '<div class="note warn">' + icon('alert', 'icon-sm') + '<span>Нет свежих данных с устройства. Показатели появятся после синхронизации; первые 14–28 дней формируется личная норма.</span></div>' : '') +
           '<div class="metric-tiles"><div class="tile"><span>' + icon('activity', 'icon-sm') + 'Готовность</span><b class="' + scoreClass(s.readiness) + '">' + num(s.readiness) + '<small> /100</small></b></div><div class="tile"><span>' + icon('heart', 'icon-sm') + 'Восстановление</span><b class="' + scoreClass(s.recovery) + '">' + num(s.recovery) + '<small> /100</small></b></div>' + (can('risk') ? '<div class="tile"><span>' + icon('shield', 'icon-sm') + 'Риск травмы · 7 дн.</span><b class="' + riskClass(s.rr) + '">' + fmtRisk(s) + '</b><em>' + fmtRR(s.rr) + ' к среднему · модель</em></div>' : '') + '</div>' +
           (isPilot()
             ? '<div class="kv"><div><span>' + icon('sleep', 'icon-sm') + 'Сон</span><b>' + D.fmtHours(s.sleep) + '</b></div>' + (hiddenField('srpe') ? '' : '<div><span>' + icon('load', 'icon-sm') + 'Нагрузка вчера</span><b>' + (a.days[idx - 1] && a.days[idx - 1].load != null ? num(a.days[idx - 1].load) + ' у.е.' : '—') + '</b></div>') + '<div><span>' + icon('activity', 'icon-sm') + 'Самооценка</span><b>' + (s.well && s.well.readiness != null ? s.well.readiness + ' / 10' : '—') + '</b></div>' + (hiddenField('srpe') ? '' : '<div><span>' + icon('chart', 'icon-sm') + 'ACWR</span><b>' + (s.acwr == null ? '—' : num(s.acwr, 2)) + '</b></div>') + '</div>' + bandLine(a, idx)
-            : '<div class="kv"><div><span>' + icon('sleep', 'icon-sm') + 'Сон</span><b>' + D.fmtHours(s.sleep) + '</b></div><div><span>' + icon('heart', 'icon-sm') + 'HRV</span><b>' + (s.hrv == null ? '—' : num(s.hrv) + ' мс') + '</b></div><div><span>' + icon('activity', 'icon-sm') + 'Пульс покоя</span><b>' + (s.rhr == null ? '—' : s.rhr + ' уд/мин') + '</b></div><div><span>' + icon('load', 'icon-sm') + 'ACWR</span><b>' + (s.acwr == null ? '—' : num(s.acwr, 2)) + '</b></div></div>') +
-          '<div><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><div><b style="font-size:14.5px">Утренний чек-ин</b><p class="muted" style="margin:2px 0 0;font-size:13px">Самочувствие, сон и вчерашняя тренировка — обновляет прогноз модели. Не является психологической диагностикой.</p></div><span style="display:flex;gap:8px;flex-wrap:wrap">' + (isPilot() && cryptoReady() ? '<button class="btn btn-ghost btn-sm" type="button" data-action="athlete-link" data-id="' + a.id + '">' + icon('link', 'icon-sm') + 'Ссылка для телефона</button>' : '') + '<button class="btn btn-primary btn-sm" type="button" data-action="checkin" data-id="' + a.id + '">' + icon('brain', 'icon-sm') + (isPilot() ? 'Внести за спортсмена' : 'Пройти чек-ин') + '</button></span></div>' +
+            : '<div class="kv"><div><span>' + icon('sleep', 'icon-sm') + 'Сон</span><b>' + D.fmtHours(s.sleep) + '</b></div><div><span>' + icon('heart', 'icon-sm') + 'HRV</span><b>' + (s.hrv == null ? '—' : num(s.hrv) + ' мс') + '</b></div><div><span>' + icon('activity', 'icon-sm') + 'Пульс покоя</span><b>' + (s.rhr == null ? '—' : s.rhr + ' уд/мин') + '</b></div><div><span>' + icon('load', 'icon-sm') + 'ACWR</span><b>' + (s.acwr == null ? '—' : num(s.acwr, 2)) + '</b></div></div>') + (onServer() ? SRV.clearanceHtml(a) : '') +
+          '<div><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><div><b style="font-size:14.5px">Утренний чек-ин</b><p class="muted" style="margin:2px 0 0;font-size:13px">Самочувствие, сон и вчерашняя тренировка — обновляет прогноз модели. Не является психологической диагностикой.</p></div><span style="display:flex;gap:8px;flex-wrap:wrap">' + (isPilot() && cryptoReady() ? '<button class="btn btn-ghost btn-sm" type="button" data-action="athlete-link" data-id="' + a.id + '">' + icon('link', 'icon-sm') + 'Ссылка для телефона</button>' : '') + (onServer() ? SRV.phoneButton(a) : '') + '<button class="btn btn-primary btn-sm" type="button" data-action="checkin" data-id="' + a.id + '">' + icon('brain', 'icon-sm') + (isPilot() ? 'Внести за спортсмена' : 'Пройти чек-ин') + '</button></span></div>' +
           '<div class="journal" style="margin-top:10px"><b style="font-size:13.5px;display:block;margin-bottom:4px">Последние наблюдения</b>' + (obs || '<p class="muted" style="margin:6px 0 0;font-size:13.5px">Чек-ин ещё не заполнен.</p>') + '</div></div>' +
         '</div></section>' +
       '</div>' +
@@ -2108,7 +2112,7 @@
     var roleSeg = '<div class="seg" role="group" aria-label="Роль">' + (onServer() ? SRV.roles() : Object.keys(ROLES)).map(function (k) { return '<button type="button" data-role-set="' + k + '" aria-pressed="' + (state.role === k) + '">' + ROLES[k].title + '</button>'; }).join('') + '</div>';
     var sources = [['G', 'Garmin', 'Health API · сон, HRV, нагрузка'], ['AH', 'Apple Health', 'HealthKit через приложение спортсмена'], ['P', 'Polar', 'AccessLink · тренировки и пульс'], ['O', 'Oura Ring', 'Сон и восстановление'], ['W', 'Whoop', 'Восстановление и нагрузка'], ['Lab', 'Лабораторная система', 'Импорт результатов анализов']];
     var M = [['Готовность и восстановление', 'y', 'y', 'y', 'n'], ['Данные носимых устройств', 'y', 'y', 'y', 'n'], ['Лабораторные анализы', 'y', 'n', 'n', 'n'], ['Журнал травм и болезней', 'y', 'p', 'n', 'n'], ['Ответы чек-ина (детально)', 'n', 'n', 'y', 'n'], ['Статус чек-ина (обобщённо)', 'y', 'p', 'y', 'n'], ['Пользователи, согласия, аудит', 'n', 'n', 'n', 'y']];
-    if (onServer()) M = [['Готовность, сон, усталость, боль', 'y', 'y', 'y', 'n'], ['Нагрузка и риск травмы', 'y', 'y', 'n', 'n'], ['Замеры браслета', 'y', 'y', 'y', 'n'], ['Индексы риска болезней по ЭКГ', 'y', 'n', 'n', 'n'], ['Ответы о настроении и стрессе', 'n', 'n', 'y', 'n'], ['Заметка спортсмена', 'y', 'n', 'y', 'n'], ['Обобщённый статус чек-ина', 'y', 'p', 'y', 'n'], ['Сотрудники, согласия, журнал', 'n', 'n', 'n', 'y']];
+    if (onServer()) M = [['Готовность, сон, усталость, боль', 'y', 'y', 'y', 'n'], ['Нагрузка и риск травмы', 'y', 'y', 'n', 'n'], ['Замеры браслета', 'y', 'y', 'y', 'n'], ['Индексы риска болезней по ЭКГ', 'y', 'n', 'n', 'n'], ['Ответы о настроении и стрессе', 'n', 'n', 'y', 'n'], ['Заметка спортсмена', 'y', 'n', 'y', 'n'], ['Обобщённый статус чек-ина', 'y', 'p', 'y', 'n'], ['Решение на день', 'y', 'y', 'n', 'n'], ['Сотрудники, согласия, журнал', 'n', 'n', 'n', 'y']];
     function cell(v) { return v === 'y' ? '<td class="y">' + icon('check', 'icon-sm') + '<span class="sr-only">Да</span></td>' : v === 'p' ? '<td class="p">с согласия</td>' : '<td class="n">—<span class="sr-only">Нет</span></td>'; }
     var wsPanel = SERVER ? SRV.teamPanel() : '<section class="panel"><div class="panel-head"><div><h2>Моя команда</h2><p>' + (pilot ? '«' + esc(pilot.team.name) + '» · данные хранятся только на этом устройстве' : 'Рабочее пространство пилота для реальной команды') + '</p></div>' + (pilot ? '<span class="badge ice plain">' + icon('users', 'icon-sm') + (isPilot() ? 'Активно' : 'Создано') + '</span>' : '') + '</div><div class="panel-body">' +
       (pilot
@@ -3065,7 +3069,7 @@
       '<div class="consent-grid">' + keys.map(function (k) {
         var on = consentOf(ca.id, k[0]);
         return '<label class="consent-row"><span class="grow"><b>' + k[1] + '</b><span>' + k[2] + '</span></span><span class="switch"><input type="checkbox" data-consent="' + k[0] + '" data-athlete="' + ca.id + '" ' + (on ? 'checked' : '') + '><span class="track"></span></span></label>';
-      }).join('') + '</div>' : '') +
+      }).join('') + '</div>' + (SERVER ? SRV.consentNote(ca.id) : '') : '') +
       '<div class="note">' + icon('shield', 'icon-sm') + '<span>Храните подписанные согласия у себя. ' + where('Если спортсмен отозвал согласие — удалите его записи в журнале или самого спортсмена из состава; каждое изменение фиксируется в журнале аудита.', 'Пока нет согласия «Передача тренеру», тренер не видит статус чек-ина этого спортсмена. Если отозвано согласие на данные о здоровье — удалите спортсмена из состава: вместе с профилем удалятся все его записи.') + '</span></div>' +
     '</div></section>';
   }
@@ -3278,7 +3282,7 @@
         '<div class="kv"><div><span>' + icon('sleep', 'icon-sm') + 'Сон</span><b>' + D.fmtHours(s.sleep) + '</b></div><div><span>' + icon('heart', 'icon-sm') + 'HRV</span><b>' + (s.hrv == null ? '—' : num(s.hrv) + ' мс') + '</b></div><div><span>' + icon('activity', 'icon-sm') + 'Готовность завтра</span><b>' + (s.fc ? num(s.fc.value, 1) + ' / 10' : '—') + '</b></div><div><span>' + icon('alert', 'icon-sm') + '«Плохой день»</span><b>' + (s.fc ? Math.round(s.fc.pLow * 100) + '%' : '—') + '</b></div></div>' +
         (s.signal ? '<div class="note warn">' + icon('alert', 'icon-sm') + '<span><b>Ранний сигнал: ' + esc(s.signal) + '.</b><br>' + s.flags.map(function (f) { return esc(f.t); }).join(' · ') + '. Рекомендуется оценка спортивного врача. Не является диагнозом.</span></div>' :
           s.status === 'nodata' ? '<div class="note">' + icon('info', 'icon-sm') + '<span>Ожидаем данные с устройства. Первые 14–28 дней формируется личная норма — показатели выводятся без алертов.</span></div>' :
-          '<div class="note">' + icon('check', 'icon-sm') + '<span>Отклонений от личной нормы не обнаружено.</span></div>') +
+          '<div class="note">' + icon('check', 'icon-sm') + '<span>Отклонений от личной нормы не обнаружено.</span></div>') + (onServer() ? SRV.clearanceHtml(a) : '') +
         (s.status !== 'nodata' ? lineChart({ labels: days.map(function (d) { return d.date; }), label: 'Готовность и восстановление за 14 дней', series: [{ name: 'Готовность', color: 'var(--s1)', values: days.map(function (d) { return d.readiness; }), area: true }, { name: 'Восстановление', color: 'var(--s2)', values: days.map(function (d) { return d.recovery; }) }], height: 190, min: 20, max: 100 }) : '') +
         (s.inj ? '<div><b style="font-size:13.5px;display:block;margin-bottom:8px">Главные факторы риска</b>' + injuryFactorsHtml(a, 3) + '</div>' : '') +
         '<div class="note">' + icon('shield', 'icon-sm') + '<span>' + (a.pilot ? 'Профиль «Моей команды»: данные хранятся ' + where('только на этом устройстве', 'на сервере') + '. Прогнозы моделей не являются диагнозом.' : 'Вымышленный профиль. Прогнозы считают обученные модели; они не относятся к реальному человеку и не являются диагнозом.') + '</span></div>' +
@@ -3779,7 +3783,7 @@
       esc: esc, icon: icon, num: num, plural: plural, toast: toast, avatar: avatar, avClass: avClass, initialsOf: initialsOf,
       fmtTime: fmtTime, agoText: agoText, isoOf: function (d) { return model.isoOf(d); }, byId: byId, copyText: copyText,
       save: save, savePilot: savePilot, isPilot: isPilot, rebuild: rebuild, render: render, refresh: refresh, leaveTeam: leaveTeam,
-      openModal: openModal, closeModal: closeModal, closePopover: closePopover, closeAll: closeAll, overlayOpen: overlayOpen,
+      asOf: asOfDate, openModal: openModal, closeModal: closeModal, closePopover: closePopover, closeAll: closeAll, overlayOpen: overlayOpen,
       openWelcome: openWelcome, closeWelcome: closeWelcome, paintTeam: paintTeam, footerStrip: footerStrip, pageHead: pageHead,
       parseRoster: parseRoster, rosterAthletes: rosterAthletes, checkinBase: checkinBase, recordCount: pilotRecordCount,
       loadLocalTeam: loadPilot, forgetLocalTeam: function () { try { localStorage.removeItem(PSTORE); } catch (e) { /* noop */ } },

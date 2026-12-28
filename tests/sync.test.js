@@ -36,7 +36,7 @@ const { diff, applyOp, same } = load({});
 /* Сервер: те же правила, что в backend/ — номер изменения, видимые поля, отказы */
 function server() {
   const teams = {}, srv = { view: 'admin+doctor', teams, requests: [], idle: [], refuse: null, down: false, loseReply: 0, signedOut: false, lag: () => 0 };
-  srv.team = (id) => teams[id] || (teams[id] = { rev: 1, athletes: [], records: {}, revs: {}, decisions: {}, consents: {} });
+  srv.team = (id) => teams[id] || (teams[id] = { rev: 1, athletes: [], records: {}, revs: {}, decisions: {}, consents: {}, clearances: {}, clearRevs: {}, ownConsents: {} });
   function state(t, since, hidden) {
     const full = !(since > 0 && since <= t.rev), records = {};
     for (const a of t.athletes) for (const d of Object.keys(t.revs[a.id] || {})) {
@@ -44,7 +44,12 @@ function server() {
       if (full ? !r : t.revs[a.id][d] <= since) continue;
       (records[a.id] = records[a.id] || {})[d] = r ? Object.fromEntries(Object.entries(r).filter(([k]) => !hidden.includes(k))) : null;
     }
-    return copy({ rev: t.rev, view: srv.view, full, team: { id: T, name: 'Команда' }, hidden, athletes: t.athletes, records, decisions: t.decisions, consents: t.consents, derived: {} });
+    const clearances = {};
+    for (const [id, days] of Object.entries(t.clearRevs)) for (const [d, rev] of Object.entries(days)) {
+      const c = (t.clearances[id] || {})[d];
+      if (full ? c : rev > since) (clearances[id] = clearances[id] || {})[d] = c || null;
+    }
+    return copy({ rev: t.rev, view: srv.view, full, team: { id: T, name: 'Команда' }, hidden, athletes: t.athletes, records, decisions: t.decisions, consents: t.consents, ownConsents: t.ownConsents, clearances, derived: {} });
   }
   srv.write = (id, ops) => {           // правки мимо проверяемой вкладки
     const t = srv.team(id), rejected = [];
@@ -53,6 +58,7 @@ function server() {
       if (srv.refuse && srv.refuse(o)) return rejected.push({ i, code: 'forbidden', message: 'Нельзя' });
       applyOp(t, copy(o), 'Сервер');
       if (o.op.startsWith('record.')) for (const d of [o.day, o.to].filter(Boolean)) (t.revs[o.athlete] = t.revs[o.athlete] || {})[d] = t.rev;
+      if (o.op === 'clearance.set') (t.clearRevs[o.athlete] = t.clearRevs[o.athlete] || {})[o.day] = t.rev;
     });
     return rejected;
   };
@@ -123,18 +129,28 @@ test('решение действует неделю: принятое зано�
   assert.equal(diff(at(1e12), at(1e12 + 60000)).length, 0, 'часы сервера и браузера расходятся');
 });
 
+test('решение на день: уходит статус и комментарий, а не время и имя', () => {
+  const at = (c) => ({ athletes: [{ id: 'a', name: 'А', pos: '', num: null }], records: {}, consents: {}, decisions: {}, clearances: c ? { a: { [DAY]: c } } : undefined });
+  const light = { status: 'light', comment: 'Без спринтов', by: 'Врач', ts: 5 }, set = (status, comment) => ({ op: 'clearance.set', athlete: 'a', day: DAY, status, comment });
+  assert.equal(diff(at(light), at({ ...light, by: 'Врач (спортивный врач)', ts: 9 })).length, 0);
+  assert.deepEqual(copy(diff(at(), at(light))), [set('light', 'Без спринтов')]);
+  assert.deepEqual(copy(diff(at(light), at({ ...light, comment: '' }))), [set('light', null)]);
+  assert.deepEqual(copy(diff(at(light), at())), [set(null, null)]);
+});
+
 test('правки: применённая разница даёт то же состояние (случайные команды)', () => {
   let seed = 7;
   const rnd = (n) => (seed = (seed * 1103515245 + 12345) % 2147483648) % n;
   const rec = () => { const r = {}; for (const k of ['readiness', 'mood', 'srpe', 'note']) if (rnd(2)) r[k] = k === 'note' ? 'т' + rnd(9) : rnd(9); if (!rnd(3)) r.band = { hr: 50 + rnd(9), day: { steps: rnd(9) } }; return r; };
   for (let n = 0; n < 300; n++) {
     const make = () => {
-      const t = { athletes: [], records: {}, decisions: {}, consents: {} };
+      const t = { athletes: [], records: {}, decisions: {}, consents: {}, clearances: {}, ownConsents: {} };
       for (const id of ['a', 'b', 'c']) if (rnd(4)) {
         t.athletes.push({ id, name: id + rnd(2), pos: '', num: rnd(3) || null }); t.records[id] = {};
         for (const d of [DAY, DAY2]) if (rnd(3)) { const r = rec(); if (Object.keys(r).length) t.records[id][d] = r; }
         if (rnd(2)) t.decisions['load-' + id] = { status: rnd(2) ? 'accepted' : 'declined' };
         if (rnd(2)) t.consents[id] = { health: !!rnd(2) };
+        if (rnd(2)) t.clearances[id] = { [rnd(2) ? DAY : DAY2]: { status: rnd(2) ? 'rest' : 'light', comment: rnd(2) ? 'к' + rnd(3) : null } };
       }
       return t;
     };
@@ -162,6 +178,33 @@ test('уже отправленная правка не уходит повто�
   one.rec('a1', DAY).readiness = 1; one.s.save(); await one.s.flush();
   assert.deepEqual([srv.team(T).records.a1[DAY].fatigue, srv.team(T).records.a1[DAY].readiness], [5, 1]);
   assert.equal(one.rec('a1', DAY).fatigue, 5);
+});
+
+test('решение на день видят остальные; отменённое исчезает, не принятое сервером возвращается', async () => {
+  const srv = seeded(), doctor = await tab(srv), coach = await tab(srv), set = (t, c) => { t.s.pilot.clearances.a1 = c ? { [DAY]: c } : {}; t.s.save(); return t.s.flush(); };
+  await set(doctor, { status: 'rest', comment: 'Температура' });
+  assert.equal(doctor.s.pilot.clearances.a1[DAY].by, 'Сервер', 'имя и время ставит сервер');
+  srv.write(T, [{ op: 'record.patch', athlete: 'a2', day: DAY, set: { readiness: 4 } }]);
+  await coach.s.sync();
+  assert.deepEqual([coach.s.pilot.clearances.a1[DAY].status, coach.s.pilot.clearances.a1[DAY].comment], ['rest', 'Температура']);
+  srv.refuse = (o) => o.op === 'clearance.set';
+  await set(coach, { status: 'cleared' });
+  assert.equal(coach.log.rejected.length, 1); assert.equal(coach.s.pilot.clearances.a1[DAY].status, 'rest');
+  srv.refuse = null; await set(doctor, null); await coach.s.sync();
+  assert.deepEqual(copy([doctor.s.pilot.clearances.a1, coach.s.pilot.clearances.a1]), [{}, {}]);
+  await set(doctor, { status: 'rest' }); srv.write(T, [{ op: 'athlete.delete', id: 'a1' }]); await doctor.s.sync(); await doctor.s.open(T);
+  assert.deepEqual(copy(doctor.s.pilot.clearances), {});
+});
+
+test('согласие из приложения: видно, что его дал спортсмен, пока администратор не поставит свою отметку', async () => {
+  const srv = seeded(), admin = await tab(srv), t = srv.team(T);
+  t.consents.a1 = { personal: true, health: true }; t.ownConsents.a1 = { personal: 5, health: 5 }; t.rev++;
+  await admin.s.sync();
+  assert.deepEqual(copy(admin.s.pilot.ownConsents), { a1: { personal: 5, health: 5 } });
+  srv.down = true; admin.s.pilot.consents.a1.health = false; admin.s.save(); await until(() => !admin.s.online);
+  assert.equal(admin.s.unsent(), 1); srv.down = false;
+  await admin.s.sync(); await admin.s.flush();
+  assert.deepEqual(copy([t.consents.a1, admin.s.pilot.ownConsents.a1]), [{ personal: true, health: false }, { personal: 5 }]);
 });
 
 test('другой сотрудник удалил день и спортсмена: у нас они тоже исчезают', async () => {

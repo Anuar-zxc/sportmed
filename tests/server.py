@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+import contextlib
 import http.client
 import http.server
 import json
@@ -79,12 +80,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             except OSError:
                 data, status, headers = b"<html>502</html>", 502, [("Content-Type", "text/html")]
             conn.close()
-        self.send_response(status)
-        for k, v in headers:
-            self.send_header(k, v)
-        self.send_header("Content-Length", str(len(data)))
-        self.end_headers()
-        self.wfile.write(data)
+        with contextlib.suppress(ConnectionError):  # вкладку закрыли, не дождавшись ответа
+            self.send_response(status)
+            for k, v in headers:
+                self.send_header(k, v)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
 
     do_POST = do_PUT = do_PATCH = do_DELETE = _proxy
 

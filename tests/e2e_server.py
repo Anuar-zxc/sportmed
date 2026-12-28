@@ -12,6 +12,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import socket
 import subprocess
 import sys
@@ -21,6 +22,8 @@ import urllib.error
 import urllib.request
 from datetime import date, timedelta
 from pathlib import Path
+
+import playwright
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tests"))
@@ -130,6 +133,36 @@ class Person:
 
     def day(self, athlete: str, iso: str) -> dict:
         return self.state()["records"].get(athlete, {}).get(iso) or {}
+
+
+class Phone:
+    """Приложение на телефоне: код меняет на ключ и дальше ходит только с ним."""
+
+    def __init__(self, code: str, device="iPhone 15") -> None:
+        self.key = ""
+        self.me = self.call("POST", "/session", {"code": code, "device": device})
+        self.key = self.me["key"]
+
+    def call(self, method: str, path: str, body=None):
+        req = urllib.request.Request(BASE + "/api/v1/app" + path, method=method, data=None if body is None else json.dumps(body).encode(),
+                                     headers={"Content-Type": "application/json", **({"Authorization": "Bearer " + self.key} if self.key else {})})
+        with urllib.request.urlopen(req, timeout=30) as res:
+            raw = res.read()
+        return json.loads(raw) if raw else None
+
+    def refused(self, method: str, path: str, body=None) -> str:
+        """Код отказа сервера."""
+        try:
+            self.call(method, path, body)
+        except urllib.error.HTTPError as e:
+            return json.loads(e.read())["error"]["code"]
+        raise AssertionError("сервер должен был отказать")
+
+    def consent(self, **given: bool) -> dict:
+        return self.call("PUT", "/consents", {"personal": True, "health": True, "adult": True, **given})
+
+    def checkin(self, **answers) -> dict:
+        return self.call("POST", "/checkins", {"day": iso(), "sent": int(time.time() * 1000), "answers": answers})
 
 
 class Team:
@@ -416,6 +449,177 @@ def checkin_arrives_by_itself(b):
     close(ph, doc, psy)
 
 
+def code_in(pg: Page, athlete="") -> str:
+    """Код, который кабинет показал на экране."""
+    row = pg.p.locator("#modal-root .link-row", has_text=athlete) if athlete else pg.p.locator("#modal-root")
+    row.locator(".app-code").wait_for()
+    return row.locator(".app-code").inner_text()
+
+
+@test
+def athletes_get_codes_for_the_app(b):
+    """Тренер выдаёт коды для приложения и отключает потерянный телефон; администратор кодов не видит."""
+    t = Team(athletes=("Асанов", "Беков", "Каримов"))
+    pg = t.open(b, "coach", "/app#/settings")
+    pg.p.click('[data-srv="phones"]')
+    wait_text(pg, "#ph-list", "Не подключён")
+    asanov = pg.p.locator("#modal-root .link-row", has_text="Асанов")
+    asanov.locator('[data-ph="issue"]').click()
+    code = code_in(pg, "Асанов")
+    assert re.fullmatch(r"[2-9A-HJ-NP-Z]{3} [2-9A-HJ-NP-Z]{3}", code), code
+    assert pg.p.evaluate("document.activeElement.dataset.ph") == "copy", "после выдачи фокус — на кнопке «Копировать»"
+    pg.ctx.grant_permissions(["clipboard-read", "clipboard-write"])
+    asanov.locator('[data-ph="copy"]').click()
+    wait_text(pg, ".toasts", "отправьте его лично")
+    assert code.replace(" ", "") in pg.p.evaluate("navigator.clipboard.readText()")
+    # код вводят как видят: с пробелом и строчными буквами
+    phone = Phone(code.lower())
+    assert phone.me["role"] == "athlete" and phone.me["athlete"]["name"] == "Асанов"
+    pg.p.keyboard.press("Escape")
+    # с карточки спортсмена — то же окно, только про него
+    pg.go("/app#/twin/a1", 200)
+    pg.p.click('[data-srv="phones"]')
+    wait_text(pg, "#ph-list", "iPhone 15 · на связи сегодня")
+    assert "Беков" not in pg.text("#modal-root")
+    pg.p.click('[data-ph="off"]')
+    wait_text(pg, "#modal-root", "Асанов выйдет из приложения")
+    pg.p.click('#modal-root button[type="submit"]')
+    wait_text(pg, "#ph-list", "Не подключён")
+    assert phone.refused("GET", "/session") == "signed_out"
+    pg.p.keyboard.press("Escape")
+    # всем сразу
+    pg.go("/app#/settings", 200)
+    pg.p.click('[data-srv="phones"]')
+    pg.p.click('[data-ph="all"]')
+    wait_text(pg, "#ph-list", "Код действует до")
+    assert pg.p.locator("#modal-root .app-code").count() == 3 and pg.p.locator('[data-ph="all"]').count() == 0
+    pg.p.click('[data-ph="copy-all"]')
+    wait_text(pg, ".toasts", "Раздайте коды лично")
+    assert pg.p.evaluate("navigator.clipboard.readText()").count("\n") == 2
+    pg.p.keyboard.press("Escape")
+    pg.p.click('[data-srv="phones"]')
+    wait_text(pg, "#ph-list", "Код выдан, действует до")
+    assert pg.p.locator("#modal-root .app-code").count() == 0, "код показан один раз"
+    pg.p.keyboard.press("Escape")
+    adm = t.open(b, "admin", "/app#/settings")
+    adm.p.click('[data-srv="phones"]')
+    wait_text(adm, "#ph-list", "Код выдан, действует до")
+    assert adm.p.locator('[data-ph="issue"], [data-ph="all"]').count() == 0 and "Коды выдают врач и тренер" in adm.text("#modal-root")
+    adm.p.keyboard.press("Escape")
+    adm.go("/app#/admin", 200)
+    wait_text(adm, ".audit-list", "Телефон отключён от приложения: Асанов")
+    psy = t.open(b, "psych", "/app#/twin/a1")
+    assert psy.p.locator('[data-srv="phones"]').count() == 0 and "Решение на сегодня" not in psy.text()
+    close(pg, adm, psy)
+
+
+@test
+def staff_connects_own_phone(b):
+    """Врач подключает свой телефон по коду из меню профиля и отключает его."""
+    t = Team()
+    pg = t.open(b, "doctor")
+    pg.p.click('[data-action="profile"]')
+    pg.p.click('[data-srv="own-phone"]')
+    wait_text(pg, "#op-box", "Телефон не подключён")
+    pg.p.click("#op-code")
+    phone = Phone(code_in(pg), "Pixel 9")
+    assert phone.me["role"] == "staff" and [x["roles"] for x in phone.me["teams"]] == [["doctor"]]
+    assert len(phone.call("GET", f"/teams/{t.id}/state")["athletes"]) == 2
+    pg.p.keyboard.press("Escape")
+    pg.p.click('[data-action="profile"]')
+    pg.p.click('[data-srv="own-phone"]')
+    wait_text(pg, "#op-box", "Pixel 9")
+    pg.p.click("#op-off")
+    wait_text(pg, "#op-box", "Телефон не подключён")
+    assert phone.refused("GET", f"/teams/{t.id}/state") == "signed_out"
+    pg.p.keyboard.press("Escape")
+    adm = t.open(b, "admin")
+    adm.p.click('[data-action="profile"]')
+    adm.p.wait_for_selector('[data-srv="password"]')
+    assert adm.p.locator('[data-srv="own-phone"]').count() == 0, "администратору в приложении делать нечего"
+    adm.p.keyboard.press("Escape")
+    close(pg, adm)
+
+
+@test
+def decision_reaches_the_athlete(b):
+    """Решение на день: тренер принял, спортсмен увидел, врач изменил — тренер больше не меняет."""
+    t = Team()
+    phone = Phone(t["coach"].call("POST", f"/teams/{t.id}/app-codes", {"athletes": ["a1"]})["a1"]["code"])
+
+    def decided():
+        days = phone.call("GET", "/state")["clearances"].get("a1", {})
+        return {day: (c["status"], c["comment"]) for day, c in days.items()}
+
+    coach, doc = t.open(b, "coach", "/app#/twin/a1"), t.open(b, "doctor", "/app#/athletes")
+    wait_text(coach, ".clearance", "Пока не принято")
+    coach.p.click('[data-srv="clearance"]')
+    coach.p.click('#modal-root button[type="submit"]')
+    wait_text(coach, "#modal-root [data-err]", "Выберите решение")
+    coach.p.check('[name="cl-status"][value="light"]')
+    coach.p.fill("#cl-comment", "Без <b>спринтов</b>")
+    coach.p.click('#modal-root button[type="submit"]')
+    wait_text(coach, ".clearance", "Снизить нагрузку")
+    until(lambda: decided() == {iso(): ("light", "Без <b>спринтов</b>")}, "спортсмен не увидел решение")
+    until(lambda: (sync(coach), "Тимур Тренеров (главный тренер)" in coach.text(".clearance"))[1], "имя и роль ставит сервер")
+    assert coach.p.locator(".clearance b b").count() == 0, "комментарий должен выводиться как текст"
+    # врач меняет решение из карточки в списке
+    with doc.p.expect_response(lambda r: "/state?" in r.url):
+        sync(doc)
+    doc.p.click('tr[data-open="a1"]')
+    wait_text(doc, ".drawer .clearance", "Без <b>спринтов</b>")
+    doc.p.click('.drawer [data-srv="clearance"]')
+    assert doc.p.is_checked('[name="cl-status"][value="light"]') and doc.p.input_value("#cl-comment") == "Без <b>спринтов</b>"
+    doc.p.check('[name="cl-status"][value="rest"]')
+    doc.p.fill("#cl-comment", "")
+    doc.p.click('#modal-root button[type="submit"]')
+    until(lambda: decided() == {iso(): ("rest", None)}, "спортсмен не увидел новое решение")
+    until(lambda: (sync(coach), "изменить может только врач" in coach.text(".clearance"))[1], "тренер не увидел решение врача")
+    assert coach.p.locator('[data-srv="clearance"]').count() == 0
+    # вчерашний срез: решения не было — блока нет
+    coach.p.click('[data-action="date"]')
+    coach.p.click('.popover [data-offset="1"]')
+    wait_text(coach, "#view", "Сегодняшнее состояние")
+    assert coach.p.locator(".clearance").count() == 0
+    # врач убрал решение
+    doc.go("/app#/twin/a1", 200)
+    doc.p.click('[data-srv="clearance"]')
+    doc.p.check('[name="cl-status"][value=""]')
+    doc.p.click('#modal-root button[type="submit"]')
+    wait_text(doc, ".clearance", "Пока не принято")
+    until(lambda: decided() == {}, "отменённое решение осталось у спортсмена")
+    close(coach, doc)
+
+
+@test
+def consents_given_in_the_app(b):
+    """Согласия из приложения: несовершеннолетнему нужна отметка администратора, отзыв виден сразу."""
+    t = Team()
+    codes = t["doctor"].call("POST", f"/teams/{t.id}/app-codes", {"athletes": ["a1", "a2"]})
+    adult, minor = Phone(codes["a1"]["code"]), Phone(codes["a2"]["code"])
+    adult.consent()
+    assert minor.consent(adult=False) == {"personal": True, "health": False, "adult": False}
+    assert minor.refused("POST", "/checkins", {"day": iso(), "sent": 1, "answers": {"mood": 3}}) == "consent_required"
+    adm = t.open(b, "admin", "/app#/admin")
+    asanov, bekov = (adm.p.locator('section[aria-labelledby="rs-title"] tr', has_text=n) for n in ("Асанов", "Беков"))
+    assert "получено" in asanov.inner_text() and "нужно от родителя" in bekov.inner_text()
+    adm.p.select_option("#consent-select", "a1")
+    wait_text(adm, "#view", "Согласие на данные о здоровье спортсмен дал в приложении")
+    adm.p.select_option("#consent-select", "a2")
+    wait_text(adm, "#view", "указал, что ему нет 18 лет")
+    adm.p.locator('[data-consent="health"]').locator("xpath=..").click()
+    until(lambda: minor.call("GET", "/session")["consents"]["health"], "отметка администратора не дошла до приложения")
+    minor.checkin(mood=4, sleep_quality=5)
+    until(lambda: (sync(adm), "есть" in bekov.inner_text())[1], "чек-ин из приложения не виден администратору")
+    # спортсмен передумал
+    adult.consent(personal=False, health=False)
+    until(lambda: (sync(adm), "отозвано" in asanov.inner_text())[1], "отзыв согласия не виден")
+    adm.p.click('[data-action="notifications"]')
+    adm.p.locator(".notif-item", has_text="Согласие отозвано: Асанов").click()
+    wait_text(adm, "#view", "отозвал согласие в приложении")
+    close(adm)
+
+
 @test
 def checkin_waits_on_the_phone_without_network(b):
     """Нет связи — ответ ждёт в телефоне и уходит сам; старая ссылка говорит, что делать."""
@@ -656,6 +860,68 @@ def journal_edits_and_deletion(b):
     close(pg, doc)
 
 
+@test
+def no_statistics_no_question(b):
+    """На сайте с сервером статистики нет: баннер сам не появляется, «Настройки cookie» это объясняют."""
+    ctx = b.new_context(viewport={"width": 1440, "height": 960})
+    p = ctx.new_page()
+    asked: list[str] = []
+    p.on("request", lambda r: asked.append(r.url) if "/_vercel/" in r.url else None)
+    for path in ("/", "/cookies"):
+        p.goto(BASE + path)
+        p.wait_for_timeout(1500)
+        assert p.locator(".cookie").count() == 0, path
+    p.click("[data-cookie-reset]")
+    p.wait_for_selector(".cookie.show")
+    text = p.inner_text(".cookie")
+    assert "Статистики посещений и рекламы на этом сайте нет" in text and p.locator("#cookie-analytics").count() == 0, text
+    until(lambda: p.evaluate("document.activeElement.textContent") == "Понятно", "фокус должен перейти на кнопку")
+    p.keyboard.press("Enter")
+    p.wait_for_selector(".cookie.show", state="detached")
+    assert p.evaluate("localStorage.getItem('asp_consent')") is None and asked == [], asked
+    ctx.close()
+
+
+# ------------------------------------------------------------------ приложение
+STUBS = {  # вместо модулей телефона: защищённое хранилище — в памяти
+    "expo-secure-store": """const saved = exports.saved = new Map();
+exports.getItemAsync = async k => saved.get(k) ?? null;
+exports.setItemAsync = async (k, v) => void saved.set(k, v);
+exports.deleteItemAsync = async k => void saved.delete(k);""",
+    "react-native": "exports.Platform = { OS: 'ios' };",
+}
+
+
+@test
+def app_client_works(b):
+    """Готовый файл для приложения (backend/app-client.ts) делает всё, что обещает backend/APP.md."""
+    out = backend("-m", "aisports", "add-team", "--name", "Проба", "--admin-name", NAMES["admin"],
+                  "--admin-email", f"demo-{secrets.token_hex(3)}@team.test", "--roles", "admin,doctor,coach", "--demo")
+    boss = Person("").redeem(re.search(r"#join=(\S+)", out)[1])
+    codes = boss.call("POST", f"/teams/{boss.team}/app-codes", {"athletes": ["demo-12"]})
+    given = {"team": boss.team, "athlete": codes["demo-12"]["code"], "doctor": boss.call("POST", "/session/phone")["code"],
+             "lab": json.loads((ROOT / "tests" / "fixtures" / "e500lab-history-sample.json").read_text(encoding="utf-8"))}
+    with tempfile.TemporaryDirectory() as tmp:
+        data = Path(tmp) / "mobile" / "src" / "data"
+        data.mkdir(parents=True)
+        shutil.copy(ROOT / "backend" / "app-client.ts", data / "server.ts")
+        for name in ("models.js", "model.js", "data.js", "asp-server.js", "band.js"):
+            shutil.copy(ROOT / name, tmp)
+        for name, code in STUBS.items():
+            module = Path(tmp) / "mobile" / "node_modules" / name
+            module.mkdir(parents=True)
+            (module / "index.js").write_text(code, encoding="utf-8")
+        node = next((Path(playwright.__file__).parent / "driver").glob("node*"))  # системный Node бывает без поддержки .ts
+        run = subprocess.run([node, ROOT / "tests" / "app_client.mjs", tmp, json.dumps(given)],
+                             env={**os.environ, "EXPO_PUBLIC_API_URL": BASE}, capture_output=True, text=True, timeout=60)
+    assert run.returncode == 0 and run.stdout.strip() == "ok", run.stderr[-3000:]
+    # что осталось на сервере после отзыва согласия: ответы целы, врач видит всё, тренировка записана за вчера
+    today, yesterday = boss.day("demo-12", iso()), boss.day("demo-12", iso(1))
+    assert today["note"] == "Спал хорошо" and today["band"]["ecg"]["assessment"]["heartRisk"] == 7, today
+    assert (yesterday["srpe"], yesterday["rpe"], yesterday["sessions"]) == (630, 7, 1), yesterday
+    assert boss.state()["consents"]["demo-12"]["health"] is False
+
+
 # ------------------------------------------------------------------ доступность (axe-core, обе темы)
 def filled_team() -> Team:
     t = Team()
@@ -728,6 +994,22 @@ def accessible_admin(b):
     pg.p.keyboard.press("Escape")
     pg.go("/app#/settings", 200)
     axe(pg, "настройки администратора")
+    # согласия из приложения: дано, нужен родитель, отозвано
+    codes = t["doctor"].call("POST", f"/teams/{t.id}/app-codes", {"athletes": ["a1", "a2"]})
+    adult, minor = (Phone(codes[a]["code"]) for a in ("a1", "a2"))
+    adult.consent()
+    minor.consent(adult=False)
+    pg.go("/app#/admin", 200)
+    sync(pg)
+    for athlete, text in (("a1", "спортсмен дал в приложении"), ("a2", "ему нет 18 лет")):
+        pg.p.select_option("#consent-select", athlete)
+        wait_text(pg, "#view", text)
+        axe(pg, f"согласия: {text}")
+    adult.consent(personal=False, health=False)
+    pg.p.select_option("#consent-select", "a1")
+    sync(pg)
+    wait_text(pg, "#view", "отозвал согласие в приложении")
+    axe(pg, "согласие отозвано")
     small = t.open(b, "admin", mobile=True)
     wait_text(small, "#view", NAMES["coach"])
     axe(small, "администрирование, телефон")
@@ -738,38 +1020,80 @@ def accessible_admin(b):
     close(pg, small, first)
 
 
+def sections(b, t: Team, role: str, *pages: str) -> Page:
+    pg = t.open(b, role)
+    for page in pages:
+        pg.go(f"/app#/{page}", 200)
+        axe(pg, f"{role} · {page}")
+    return pg
+
+
 @test
 def accessible_staff_pages(b):
-    """Разделы врача, тренера и психолога, их окна и строка «нет связи»."""
+    """Разделы врача и строка «нет связи»."""
+    pg = sections(b, filled_team(), "doctor", "overview", "athletes", "twin/a1", "medical", "recommendations", "settings", "help")
+    WEB.api_down = True
+    sync(pg)
+    pg.p.wait_for_selector("#sync-pill")
+    axe(pg, "нет связи")
+    WEB.api_down = False
+    expect(pg, "http 502")
+    close(pg)
+
+
+@test
+def accessible_coach_and_psychologist(b):
+    """Разделы, которые у тренера и психолога выглядят иначе, чем у врача."""
     t = filled_team()
-    for role, pages in (("doctor", ("overview", "athletes", "twin/a1", "medical", "recommendations", "settings", "help")), ("coach", ("twin/a1", "reports")), ("psych", ("overview", "twin/a1"))):
-        pg = t.open(b, role)
-        for page in pages:
-            pg.go(f"/app#/{page}", 200)
-            axe(pg, f"{role} · {page}")
-        if role == "doctor":
-            pg.go("/app#/twin/a1", 200)
-            for button, name in (('[data-action="checkin"]', "чек-ин"), ('[data-action="athlete-link"]', "ссылка спортсмена"), (f'[data-jedit="{iso(1)}"]', "запись журнала"), (f'[data-jdel="{iso(1)}"]', "удаление записи")):
-                pg.p.click(button)
-                pg.p.wait_for_selector("#modal-root")
-                pg.p.wait_for_timeout(300)
-                axe(pg, name)
-                pg.p.keyboard.press("Escape")
-            pg.go("/app#/settings", 200)
-            pg.p.click('[data-srv="import"]')
-            axe(pg, "перенос команды")
-            pg.p.keyboard.press("Escape")
-            pg.go("/app#/athletes", 200)
-            pg.p.click('tr[data-open="a1"]')
-            axe(pg, "карточка спортсмена")
-            pg.p.keyboard.press("Escape")
-            WEB.api_down = True
-            sync(pg)
-            pg.p.wait_for_selector("#sync-pill")
-            axe(pg, "нет связи")
-            WEB.api_down = False
-            expect(pg, "http 502")
-        close(pg)
+    close(sections(b, t, "coach", "twin/a1", "reports"), sections(b, t, "psych", "overview", "twin/a1"))
+
+
+@test
+def accessible_athlete_windows(b):
+    """Окна спортсмена: чек-ин, ссылка, решение, код, запись, карточка; перенос команды."""
+    pg = filled_team().open(b, "doctor", "/app#/twin/a1")
+    for button, name in (('[data-action="checkin"]', "чек-ин"), ('[data-action="athlete-link"]', "ссылка спортсмена"), ('[data-srv="clearance"]', "решение на день"), ('[data-srv="phones"]', "код для приложения"), (f'[data-jedit="{iso(1)}"]', "запись журнала"), (f'[data-jdel="{iso(1)}"]', "удаление записи")):
+        pg.p.click(button)
+        pg.p.wait_for_selector("#modal-root")
+        pg.p.wait_for_timeout(300)
+        axe(pg, name)
+        pg.p.keyboard.press("Escape")
+    pg.go("/app#/settings", 200)
+    pg.p.click('[data-srv="import"]')
+    axe(pg, "перенос команды")
+    pg.p.keyboard.press("Escape")
+    pg.go("/app#/athletes", 200)
+    pg.p.click('tr[data-open="a1"]')
+    axe(pg, "карточка спортсмена")
+    pg.p.keyboard.press("Escape")
+    close(pg)
+
+
+@test
+def accessible_app_windows(b):
+    """Окна приложения: коды команды, подключённые телефоны, свой телефон."""
+    pg = filled_team().open(b, "doctor", "/app#/settings")
+    pg.p.click('[data-srv="phones"]')
+    pg.p.click('[data-ph="all"]')
+    code = code_in(pg, "Асанов")
+    axe(pg, "коды для всей команды")
+    Phone(code)
+    pg.p.keyboard.press("Escape")
+    pg.p.click('[data-srv="phones"]')
+    wait_text(pg, "#ph-list", "iPhone 15 · на связи сегодня")
+    axe(pg, "телефоны команды")
+    pg.p.keyboard.press("Escape")
+    for shown in ("Телефон не подключён", "Pixel 9"):
+        pg.p.click('[data-action="profile"]')
+        pg.p.click('[data-srv="own-phone"]')
+        wait_text(pg, "#op-box", shown)
+        axe(pg, f"свой телефон: {shown}")
+        pg.p.click("#op-code")
+        code = code_in(pg)
+        axe(pg, "код для своего телефона")
+        Phone(code, "Pixel 9")
+        pg.p.keyboard.press("Escape")
+    close(pg)
 
 
 @test

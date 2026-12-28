@@ -1,7 +1,7 @@
 /* AI Sports — service worker: работа без сети и установка на телефон/компьютер.
    Всегда сначала сеть (чтобы после релиза сразу была новая версия), кэш — только когда сети нет.
    Шрифты /gf/ неизменяемые — из кэша. Данные пользователя здесь не хранятся: они в localStorage или на сервере, ответы API не кэшируются. */
-var CACHE = 'asp-shell-v35';
+var CACHE = 'asp-shell-v36';
 var SHELL = [
   '/', '/app', '/checkin', '/privacy', '/terms', '/cookies', '/consent', '/investors', '/science', '/journal',
   '/styles.css', '/app.css', '/landing.css', '/vendor/devices-iphone.css', '/checkin.css', '/fonts.css',

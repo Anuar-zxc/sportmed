@@ -40,10 +40,13 @@
       Object.keys(from).forEach(function (d) { days[d] = cloneRec(from[d]); });
     });
     function flat(o) { var out = {}; Object.keys(o || {}).forEach(function (k) { out[k] = Object.assign({}, o[k]); }); return out; }
+    var clearances = {};
+    Object.keys(t.clearances || {}).forEach(function (id) { clearances[id] = flat(t.clearances[id]); });
     return {
       v: 1, server: true, roles: t.view ? t.view.split('+') : t.roles || [],
       team: Object.assign({}, t.team), records: records, hidden: t.hidden || [], derived: t.derived || {},
-      athletes: t.athletes.map(function (a) { return Object.assign({}, a); }), decisions: flat(t.decisions), consents: flat(t.consents)
+      athletes: t.athletes.map(function (a) { return Object.assign({}, a); }), decisions: flat(t.decisions), consents: flat(t.consents),
+      clearances: clearances, ownConsents: flat(t.ownConsents)
     };
   }
   /* Что изменилось в записи за день. band сравнивается по частям (day, ecg, hr…): часть заменяется целиком */
@@ -81,6 +84,11 @@
       });
       var c0 = (was.consents || {})[a.id] || {}, c1 = (now.consents || {})[a.id] || {};
       Object.keys(c1).forEach(function (k) { if (!!c1[k] !== !!c0[k]) ops.push({ op: 'consent.set', athlete: a.id, kind: k, given: !!c1[k] }); });
+      var v0 = (was.clearances || {})[a.id] || {}, v1 = (now.clearances || {})[a.id] || {};
+      keysOf(v0, v1).sort().forEach(function (day) {
+        var x = v0[day] || {}, y = v1[day] || {};
+        if (!same(x.status, y.status) || !same(x.comment, y.comment)) ops.push({ op: 'clearance.set', athlete: a.id, day: day, status: y.status || null, comment: y.comment || null });
+      });
     });
     Object.keys(before).forEach(function (id) { if (!after[id]) ops.push({ op: 'athlete.delete', id: id }); });
     var d0 = was.decisions || {}, d1 = now.decisions || {};
@@ -104,7 +112,7 @@
       a.name = o.name; a.pos = o.pos; a.num = o.num;
     } else if (o.op === 'athlete.delete') {
       t.athletes = t.athletes.filter(function (x) { return x.id !== o.id; });
-      delete t.records[o.id]; delete t.consents[o.id];
+      delete t.records[o.id]; delete t.consents[o.id]; delete t.clearances[o.id];
       Object.keys(t.decisions).forEach(function (k) { if (k.slice(k.indexOf('-') + 1) === o.id) delete t.decisions[k]; });
     } else if (o.op === 'record.patch') {
       r = cloneRec((t.records[o.athlete] || {})[o.day] || {});
@@ -123,23 +131,35 @@
       if (days[o.day] && o.to !== o.day) { days[o.to] = days[o.day]; delete days[o.day]; }
     } else if (o.op === 'consent.set') {
       (t.consents[o.athlete] = t.consents[o.athlete] || {})[o.kind] = o.given;
+      if (t.ownConsents[o.athlete]) delete t.ownConsents[o.athlete][o.kind];       // теперь это отметка администратора, а не спортсмена
     } else if (o.op === 'decision.set') {
       if (o.status) t.decisions[o.id] = { status: o.status, ts: Date.now(), by: by || '' }; else delete t.decisions[o.id];
+    } else if (o.op === 'clearance.set') {
+      days = t.clearances[o.athlete] = t.clearances[o.athlete] || {};
+      if (o.status) days[o.day] = { status: o.status, comment: o.comment || null, by: by || '', ts: Date.now() }; else delete days[o.day];
     }
   }
   /* Ответ сервера → подтверждённое состояние. Значения абсолютные, поэтому повтор безопасен */
   function merge(base, st) {
-    if (st.full || !base) return { rev: st.rev, view: st.view, team: st.team, hidden: st.hidden, athletes: st.athletes, records: st.records, decisions: st.decisions, consents: st.consents || {}, derived: st.derived || {} };
+    if (st.full || !base) {
+      return {
+        rev: st.rev, view: st.view, team: st.team, hidden: st.hidden, athletes: st.athletes, records: st.records, decisions: st.decisions,
+        consents: st.consents || {}, ownConsents: st.ownConsents || {}, clearances: st.clearances || {}, derived: st.derived || {}
+      };
+    }
     var alive = {};
     ['rev', 'view', 'team', 'hidden', 'athletes', 'decisions'].forEach(function (k) { base[k] = st[k]; });
-    base.consents = st.consents || {};
-    Object.keys(st.records).forEach(function (id) {
-      var days = base.records[id] = base.records[id] || {};
-      Object.keys(st.records[id]).forEach(function (d) { if (st.records[id][d]) days[d] = st.records[id][d]; else delete days[d]; });
+    base.consents = st.consents || {}; base.ownConsents = st.ownConsents || {};
+    // по дням приходит только изменившееся; null — день стёрт
+    ['records', 'clearances'].forEach(function (part) {
+      Object.keys(st[part] || {}).forEach(function (id) {
+        var days = base[part][id] = base[part][id] || {}, fresh = st[part][id];
+        Object.keys(fresh).forEach(function (d) { if (fresh[d]) days[d] = fresh[d]; else delete days[d]; });
+      });
     });
     Object.keys(st.derived || {}).forEach(function (id) { base.derived[id] = st.derived[id]; });
     st.athletes.forEach(function (a) { alive[a.id] = 1; });
-    [base.records, base.derived].forEach(function (m) { Object.keys(m).forEach(function (id) { if (!alive[id]) delete m[id]; }); });
+    [base.records, base.derived, base.clearances].forEach(function (m) { Object.keys(m).forEach(function (id) { if (!alive[id]) delete m[id]; }); });
     return base;
   }
 
