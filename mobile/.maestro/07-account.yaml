@@ -1,0 +1,56 @@
+# Профиль с аккаунтом: смена пароля через код, удаление аккаунта. Запускать сразу после 06-auth (вошли через Google).
+appId: kz.sportmed.app
+name: account
+tags: [auth]
+---
+- launchApp
+- extendedWaitUntil: { visible: "Кто вы.*", timeout: 60000 }
+- tapOn: "Тренер"
+- extendedWaitUntil: { visible: "Продолжить", timeout: 8000 }
+- waitForAnimationToEnd
+- tapOn: "Продолжить"
+- extendedWaitUntil: { visible: "Это я", timeout: 8000 }
+- waitForAnimationToEnd
+- tapOn: { text: "Имя и фамилия", index: 1 }
+- inputText: "Dana Omarova"
+- waitForAnimationToEnd
+- tapOn: "Это я"
+- extendedWaitUntil: { visible: "Принимаю и вхожу", timeout: 8000 }
+- waitForAnimationToEnd
+- tapOn: "Принимаю и вхожу"
+- extendedWaitUntil: { visible: "Команда TRN001", timeout: 8000 }
+- openLink: sportmed://me
+- extendedWaitUntil: { visible: "Сменить пароль.*", timeout: 8000 }
+- waitForAnimationToEnd
+- assertVisible: ".*google-user@example.com.*"
+- takeScreenshot: acc-1-profile
+- tapOn: "Сменить пароль.*"
+- extendedWaitUntil: { visible: "Получить код", timeout: 8000 }
+- tapOn: "Получить код"
+- extendedWaitUntil: { visible: "Введите код", timeout: 8000 }
+- waitForAnimationToEnd
+- evalScript: "${output.code = json(http.get('http://127.0.0.1:9998/_inbox?to=google-user@example.com').body).code}"
+- inputText: "${output.code}"
+- extendedWaitUntil: { visible: "Сохранить и войти", timeout: 8000 }
+- waitForAnimationToEnd
+- takeScreenshot: acc-2-password
+- tapOn: { point: "92%,58%" } # окно «надёжный пароль»
+- waitForAnimationToEnd
+- inputText: "4815-1623-42"
+- pressKey: Enter
+- runFlow: { file: common/no-save.yaml, env: { NEXT: "Пароль изменён" } }
+- extendedWaitUntil: { visible: "Пароль изменён", timeout: 8000 }
+- tapOn: "OK|ОК"
+- extendedWaitUntil: { visible: "Команда TRN001", timeout: 8000 }
+- takeScreenshot: acc-3-home
+- openLink: sportmed://me
+- extendedWaitUntil: { visible: "Сменить пароль.*", timeout: 8000 }
+- waitForAnimationToEnd
+- scrollUntilVisible: { element: "Удалить аккаунт и данные", direction: DOWN, centerElement: true }
+- tapOn: "Удалить аккаунт и данные"
+- extendedWaitUntil: { visible: "Удалить", timeout: 8000 }
+- tapOn: "Удалить"
+- extendedWaitUntil: { visible: "Далее", timeout: 10000 }
+- stopApp
+- launchApp
+- extendedWaitUntil: { visible: "Далее", timeout: 60000 }
