@@ -1,0 +1,9 @@
+# iPhone предлагает сохранить пароль — отказываемся.
+appId: kz.sportmed.app
+---
+- waitForAnimationToEnd
+- runFlow:
+    when: { visible: "Не сейчас" }
+    commands:
+      - tapOn: "Не сейчас"
+      - waitForAnimationToEnd
