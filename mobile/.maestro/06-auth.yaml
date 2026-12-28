@@ -29,7 +29,7 @@ tags: [auth]
 - tapOn: "Согласие на обработку персональных данных"
 - takeScreenshot: auth-2-up
 - tapOn: "Получить код"
-- runFlow: common/no-save.yaml
+- runFlow: { file: common/no-save.yaml, env: { NEXT: "Введите код" } }
 - extendedWaitUntil: { visible: "Введите код", timeout: 8000 }
 - waitForAnimationToEnd
 - takeScreenshot: auth-3-code
@@ -56,7 +56,7 @@ tags: [auth]
 - eraseText: 40
 - inputText: "4815-1623-42" # цифры: их набирает и русская раскладка
 - pressKey: Enter
-- runFlow: common/no-save.yaml
+- runFlow: { file: common/no-save.yaml, env: { NEXT: "Кто вы.*" } }
 - extendedWaitUntil: { visible: "Кто вы.*", timeout: 8000 }
 - tapOn: "Войти в другой аккаунт"
 - extendedWaitUntil: { visible: "Войти через Google", timeout: 8000 }

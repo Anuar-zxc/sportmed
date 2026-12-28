@@ -1,9 +1,10 @@
-# iPhone предлагает сохранить пароль — отказываемся.
+# iPhone предлагает сохранить пароль. Это окно системы: сценарий его не видит и под ним не видит ничего.
+# Ждём экран ${NEXT}; не видно — жмём «Не сейчас» по координате.
 appId: kz.sportmed.app
 ---
-- waitForAnimationToEnd
+- waitForAnimationToEnd: { timeout: 4000 }
 - runFlow:
-    when: { visible: "Не сейчас" }
+    when: { notVisible: "${NEXT}" }
     commands:
-      - tapOn: "Не сейчас"
+      - tapOn: { point: "31%,62%" }
       - waitForAnimationToEnd
