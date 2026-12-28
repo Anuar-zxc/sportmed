@@ -116,7 +116,7 @@ export default function Today() {
       </View>
 
       {sample ? <SampleNote /> : <><SyncNote /><StaffWord /></>}
-      <Pressable accessibilityRole="button" accessibilityLabel={hero.value == null ? 'Готовность: пройдите чек-ин' : `${hero.title} ${hero.value} из 100`} onPress={() => router.push(hero.value == null ? '/checkin/1' : '/readiness')}>
+      <Pressable accessibilityRole="button" accessibilityLabel={hero.value == null ? 'Готовность: пройдите чек-ин' : `${hero.title} ${hero.value} из 100, ${hero.chip}. ${hero.text}`} onPress={() => router.push(hero.value == null ? '/checkin/1' : '/readiness')}>
         <GradientCard metric="readiness" radius={R.hero} style={st.hero}>
           <View style={st.heroTop}>
             <Txt v="body" white style={{ flex: 1 }}>{hero.title}</Txt>

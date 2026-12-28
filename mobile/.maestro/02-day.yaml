@@ -48,8 +48,7 @@ name: day
 - waitForAnimationToEnd
 - takeScreenshot: a5-done
 - tapOn: "На главную"
-- extendedWaitUntil: { visible: "Готовность 60 из 100", timeout: 8000 }
-- assertVisible: "есть жалоба" # расчёт сайта о боли не знает
+- extendedWaitUntil: { visible: "Готовность 60 из 100, есть жалоба.*", timeout: 8000 } # расчёт сайта о боли не знает
 - evalScript: "${output.d = json(http.get('http://127.0.0.1:9996/_dump').body).records.a1; output.k = Object.keys(output.d).sort()}"
 - assertTrue: "${output.d[output.k[1]].readiness === 6 && output.d[output.k[1]].sleep_hours === 7.5 && output.d[output.k[1]].stress === 2 && output.d[output.k[0]].srpe === 0}"
 - openLink: sportmed://metrics
