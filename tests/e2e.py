@@ -457,6 +457,41 @@ def roles_menu_and_report_button(b):
 
 
 @test
+def statistics_only_after_consent(b):
+    """Без сервера (Vercel): статистика загружается только после «Принять все» и отключается отказом."""
+    ctx = b.new_context(viewport={"width": 1440, "height": 960})
+    ctx.route("**/_vercel/**", lambda r: r.fulfill(status=200, content_type="application/javascript", body=""))
+    p = ctx.new_page()
+    asked = []
+    p.on("request", lambda r: asked.append(r.url) if "/_vercel/" in r.url else None)
+    saved = "() => JSON.parse(localStorage.getItem('asp_consent') || '{}').analytics"
+    p.goto(BASE + "/")
+    p.wait_for_selector(".cookie.show")
+    assert "Vercel Web Analytics" in p.text_content(".cookie") and asked == [], "до ответа статистики быть не должно"
+    p.click('.cookie [data-act="necessary"]')
+    assert p.evaluate(saved) is False
+    p.goto(BASE + "/cookies")
+    p.wait_for_timeout(1500)
+    assert p.locator(".cookie.show").count() == 0 and asked == [], "ответ уже дан: не спрашиваем и не считаем"
+    p.click("[data-cookie-reset]")
+    with p.expect_request("**/_vercel/insights/script.js"):
+        p.click('.cookie.show [data-act="all"]')
+    assert p.evaluate(saved) is True
+    asked.clear()
+    with p.expect_request("**/_vercel/insights/script.js"):
+        p.goto(BASE + "/")
+    # отзыв: страница перезагружается уже без статистики
+    p.locator("[data-cookie-settings]").first.click()
+    p.wait_for_selector(".cookie.show.expanded")
+    asked.clear()
+    with p.expect_navigation():
+        p.click('.cookie [data-act="necessary"]')
+    p.wait_for_timeout(1500)
+    assert p.evaluate(saved) is False and asked == [], "после отказа статистики быть не должно"
+    ctx.close()
+
+
+@test
 def landing_motion_and_banners(b):
     """Баннеры на месте; появление, счётчики и прогресс работают; при «уменьшении движения» всё видно сразу;
     нет горизонтальной прокрутки на планшете и ноутбуке."""
