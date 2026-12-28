@@ -118,6 +118,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
 class _Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
     daemon_threads = True
+    request_queue_size = 128  # по умолчанию 5: на занятой машине часть файлов страницы не загружалась
     allow_reuse_address = True
     api = ""          # адрес API без схемы: 127.0.0.1:8800
     api_down = False  # тест: сервер данных не отвечает

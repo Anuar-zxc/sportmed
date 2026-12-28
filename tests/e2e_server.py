@@ -633,7 +633,7 @@ def journal_edits_and_deletion(b):
     # занятый день не затирается
     pg.p.fill('#modal-root input[type="date"]', iso(5))
     pg.p.click('#modal-root button[type="submit"]')
-    wait_text(pg, "#modal-root", "За этот день уже есть запись")
+    wait_text(pg, "#modal-root", "За эту дату уже есть запись")
     pg.p.fill('#modal-root input[type="date"]', iso(4))
     pg.p.click('#modal-root button[type="submit"]')
     pg.p.wait_for_selector("#modal-root", state="detached")

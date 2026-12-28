@@ -28,6 +28,8 @@ DECISION_ROLES = {
     "sleep": {"doctor", "coach", "psych"}, "self": {"doctor", "coach", "psych"},
     "hrv": {"doctor"}, "crp": {"doctor"}, "vitd": {"doctor"}, "team-food": {"doctor", "coach"},
 }
+# В кабинете решение действует неделю, затем его принимают заново. День — запас на разницу часов
+DECISION_STANDS = timedelta(days=6)
 
 
 class _Op(BaseModel):
@@ -231,13 +233,14 @@ class Changes:
         row = db.scalar(select(Decision).where(
             Decision.team_id == team.id, Decision.rule == rule,
             Decision.athlete_id == a.id if a else Decision.athlete_id.is_(None)))
-        if op.status == (row.status if row else None):
-            return
+        now = datetime.now(UTC)
+        if op.status == (row.status if row else None) and (row is None or now - row.decided_at < DECISION_STANDS):
+            return  # повтор той же правки
         if op.status is None:
             db.delete(row)
         else:
             row = row or Decision(team_id=team.id, athlete_id=a.id if a else None, rule=rule)
-            row.status, row.decided_at = op.status, datetime.now(UTC)
+            row.status, row.decided_at = op.status, now
             row.decided_by = f"{self.actor.name} ({self.actor.role.lower()})"
             db.add(row)
         db.flush()

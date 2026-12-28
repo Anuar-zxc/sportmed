@@ -1,4 +1,9 @@
 ml/
+mobile/
+ios/
+tools/
+tests/
+.github/
 README.md
 .gitignore
 backend/

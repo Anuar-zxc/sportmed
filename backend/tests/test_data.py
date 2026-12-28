@@ -182,6 +182,17 @@ def test_decisions(staff: dict[str, Browser]) -> None:
     assert "load-p1" not in doctor.send({"op": "decision.set", "id": "load-p1", "status": None})["decisions"]
 
 
+def test_same_decision_after_a_week_is_a_new_one(staff: dict[str, Browser], owner: Engine) -> None:
+    """Решение действует неделю. Повтор той же правки ничего не меняет, а принятое заново обновляет дату."""
+    accept = {"op": "decision.set", "id": "load-p1", "status": "accepted"}
+    first = staff["coach"].send(accept)["decisions"]["load-p1"]
+    assert staff["doctor"].send(accept)["decisions"]["load-p1"] == first
+    with owner.begin() as db:
+        db.execute(text("UPDATE decisions SET decided_at = decided_at - interval '8 days'"))
+    again = staff["doctor"].send(accept)["decisions"]["load-p1"]
+    assert again["by"] == "Doctor (спортивный врач)" and again["ts"] >= first["ts"]
+
+
 # ---------- синхронизация ----------
 def test_incremental_sync(staff: dict[str, Browser]) -> None:
     doctor, psych = staff["doctor"], staff["psych"]

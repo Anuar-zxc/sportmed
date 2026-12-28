@@ -85,8 +85,9 @@
     Object.keys(before).forEach(function (id) { if (!after[id]) ops.push({ op: 'athlete.delete', id: id }); });
     var d0 = was.decisions || {}, d1 = now.decisions || {};
     keysOf(d0, d1).forEach(function (id) {
-      var s = d1[id] ? d1[id].status : null;
-      if (s !== (d0[id] ? d0[id].status : null)) ops.push({ op: 'decision.set', id: id, status: s });
+      var o = d0[id] || {}, n = d1[id] || {};
+      // решение действует неделю, потом его принимают заново — возможно, то же самое; секунды расходятся сами: часы сервера и браузера разные
+      if (!same(o.status, n.status) || (n.status && n.ts - o.ts > 36e5)) ops.push({ op: 'decision.set', id: id, status: n.status || null });
     });
     return ops;
   }

@@ -116,6 +116,12 @@ test('правки: только изменённые поля', () => {
     { op: 'decision.set', id: 'load-a', status: null }]);
 });
 
+test('решение действует неделю: принятое заново уходит на сервер, даже если оно прежнее', () => {
+  const at = (ts) => ({ athletes: [], records: {}, consents: {}, decisions: { 'load-a': { status: 'accepted', ts } } }), week = 7 * 864e5;
+  assert.deepEqual(copy(diff(at(1e12), at(1e12 + week))), [{ op: 'decision.set', id: 'load-a', status: 'accepted' }]);
+  assert.equal(diff(at(1e12), at(1e12 + 60000)).length, 0, 'часы сервера и браузера расходятся');
+});
+
 test('правки: применённая разница даёт то же состояние (случайные команды)', () => {
   let seed = 7;
   const rnd = (n) => (seed = (seed * 1103515245 + 12345) % 2147483648) % n;

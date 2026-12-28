@@ -439,8 +439,10 @@
   'use strict';
   var els = document.querySelectorAll('[data-live]');
   if (!els.length || (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches)) return;
-  var base = { hr: 61, hrv: 64, spo2: 98, temp: 36.4 };
+  var base = { hr: 61, hrv: 64, spo2: 98, temp: 36.4 }, seen = true;
+  if ('IntersectionObserver' in window) new IntersectionObserver(function (en) { seen = en[en.length - 1].isIntersecting; }).observe(els[0]);
   function tick() {
+    if (!seen || document.hidden) return;   // за экраном и в фоновой вкладке не работаем
     els.forEach(function (el) {
       var k = el.getAttribute('data-live');
       if (k === 'hr') el.textContent = String(base.hr + Math.round((Math.random() - 0.5) * 4));
