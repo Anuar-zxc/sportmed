@@ -42,6 +42,9 @@ jobs:
       - name: Модели — паритет браузера и Python
         run: python ml/verify_js.py
 
+      - name: Обмен кабинета с сервером
+        run: node --test tests/sync.test.js
+
       - name: Сквозные тесты в браузере (CSP как в продакшене)
         run: python tests/e2e.py
 
@@ -53,6 +56,58 @@ jobs:
         uses: actions/upload-artifact@v5
         with:
           name: e2e-failures
+          path: tests/artifacts/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  server:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: owner
+          POSTGRES_PASSWORD: test
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U owner" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      ASP_TEST_DB: postgresql://owner:test@127.0.0.1:5432/postgres
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: backend/uv.lock
+
+      - name: Зависимости
+        run: |
+          pip install uv playwright
+          python -m playwright install --with-deps chromium
+          uv sync --locked --project backend
+
+      - name: Стиль и типы
+        working-directory: backend
+        run: uv run ruff check . && uv run pyright
+
+      - name: Тесты сервера с настоящей PostgreSQL
+        working-directory: backend
+        run: uv run pytest
+
+      - name: Кабинет в браузере с настоящим сервером
+        run: python tests/e2e_server.py
+
+      - name: Скриншоты упавших тестов
+        if: failure()
+        uses: actions/upload-artifact@v5
+        with:
+          name: e2e-server-failures
           path: tests/artifacts/
           if-no-files-found: ignore
           retention-days: 7
