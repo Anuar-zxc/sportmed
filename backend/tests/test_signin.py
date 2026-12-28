@@ -75,6 +75,22 @@ def test_guessing_from_many_addresses_and_many_emails(app: Any, team: Team) -> N
     sprayer.sign_in("someone-else@sport.test", "наугад-наугад", 429)
 
 
+def test_failed_attempts_are_forgotten_in_a_day(app: Any, team: Team, owner: Engine) -> None:
+    """В политике конфиденциальности обещано: IP-адрес неудачного входа хранится около суток."""
+    team.join("doctor")
+    ip = "10.9.0.77"
+    Browser(app, ip).sign_in("nobody@sport.test", "наугад-наугад", 401)
+    count = text("SELECT count(*) FROM login_failures WHERE ip = CAST(:ip AS inet)")
+    shift(owner, "UPDATE login_failures SET at = at - interval '23 hours' WHERE ip = CAST(:ip AS inet)", ip=ip)
+    Browser(app).sign_in(team.email("doctor"))
+    with owner.connect() as conn:
+        assert conn.scalar(count, {"ip": ip}) == 1
+    shift(owner, "UPDATE login_failures SET at = at - interval '2 hours' WHERE ip = CAST(:ip AS inet)", ip=ip)
+    Browser(app).sign_in(team.email("doctor"))
+    with owner.connect() as conn:
+        assert conn.scalar(count, {"ip": ip}) == 0
+
+
 @pytest.mark.parametrize("headers", [
     {"Origin": ORIGIN},  # без своего заголовка: так запрос отправила бы форма с чужого сайта
     {"Origin": "https://evil.test", "X-ASP-Client": "1"},

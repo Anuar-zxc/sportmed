@@ -65,9 +65,9 @@ def check_password(db: Session, svc: Services, email: str, password: str, ip: st
     """Проверить почту и пароль. Неудача записывается сразу: подбор ограничен, в том числе и для вошедшего."""
     key = svc.vault.index(email.strip().lower())
     _throttle(db, key, ip)
+    db.execute(delete(LoginFailure).where(LoginFailure.at < datetime.now(UTC) - timedelta(days=1)))
     user = by_email(db, email)
     if not svc.passwords.verify(user.password_hash if user else None, password) or user is None:
-        db.execute(delete(LoginFailure).where(LoginFailure.at < datetime.now(UTC) - timedelta(days=1)))
         db.add(LoginFailure(email_key=key, ip=ip))
         if user is not None:
             log_everywhere(db, user, "signin.failed")
