@@ -23,7 +23,7 @@ tags: [auth]
 - takeScreenshot: auth-2-strong
 - tapOn: { point: "92%,58%" } # iPhone предлагает надёжный пароль; его окно сценарию не видно — закрываем крестиком
 - waitForAnimationToEnd
-- inputText: "bike-in-May"
+- inputText: "4815-1623-42" # цифры: их набирает и русская раскладка
 - pressKey: Enter
 - waitForAnimationToEnd
 - tapOn: "Согласие на обработку персональных данных"
@@ -48,12 +48,12 @@ tags: [auth]
 - tapOn: { text: "Электронная почта", index: 1 }
 - inputText: "sim@example.com"
 - tapOn: { text: "Пароль", index: 1 }
-- inputText: "wrong-password"
+- inputText: "1111-2222-33"
 - pressKey: Enter
 - extendedWaitUntil: { visible: "Неверный логин или пароль", timeout: 8000 }
 - tapOn: { text: "Пароль", index: 1 }
 - eraseText: 40
-- inputText: "bike-in-May"
+- inputText: "4815-1623-42" # цифры: их набирает и русская раскладка
 - pressKey: Enter
 - extendedWaitUntil: { visible: "Кто вы.*", timeout: 8000 }
 - tapOn: "Войти в другой аккаунт"
