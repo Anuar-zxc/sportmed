@@ -725,7 +725,7 @@
     if (!compact) {
       html += '<div><b style="font-size:13.5px;display:block;margin-bottom:8px">Что влияет на прогноз готовности</b>' +
         signedBars(fc.groups.slice().sort(function (p, q) { return Math.abs(q.v) - Math.abs(p.v); }), function (v) { return (v >= 0 ? '+' : '−') + num(Math.abs(v), 1); }) +
-        '<p class="muted" style="margin:6px 0 0;font-size:12.5px">Вклад в баллах шкалы 0–10 относительно среднего игрока в обучающих данных.' + (s.userCheckin ? ' Учтён ваш чек-ин за этот день.' : '') + '</p></div>';
+        '<p class="muted" style="margin:6px 0 0;font-size:12.5px">Вклад в баллах шкалы 0–10 относительно среднего игрока в обучающих данных.' + (hiddenField('mood') ? ' Ответы о стрессе и настроении тоже учтены — их видит психолог.' : hiddenField('srpe') ? ' Нагрузка тоже учтена — её видят врач и тренер.' : '') + (s.userCheckin ? ' Учтён ваш чек-ин за этот день.' : '') + '</p></div>';
     }
     return html;
   }

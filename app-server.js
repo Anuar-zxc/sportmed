@@ -11,7 +11,7 @@
     var S = window.ASPServer.create({
       api: A.api,
       role: function () { return A.isPilot() ? A.state.role : ''; },
-      busy: busy, onData: onData, onStatus: paintStatus, onLost: onLost, onRejected: onRejected
+      busy: busy, writing: writing, onData: onData, onStatus: paintStatus, onLost: onLost, onRejected: onRejected
     });
     function resetAdmin() { adm = { members: null, audit: null, next: null, at: 0, error: '' }; }
     resetAdmin();
@@ -40,10 +40,11 @@
       f.addEventListener('submit', function (e) {
         e.preventDefault();
         var btn = f.querySelector('[type="submit"]'), err = f.querySelector('[data-err]');
-        if (btn.disabled) return;
+        if (btn.hasAttribute('aria-busy')) return;
         if (err) err.textContent = '';
-        btn.disabled = true; btn.setAttribute('aria-busy', 'true');
-        Promise.resolve().then(run).catch(function (x) { if (err) err.textContent = errText(x); }).then(function () { btn.disabled = false; btn.removeAttribute('aria-busy'); });
+        // не disabled: у отключённой кнопки пропадает фокус, и Esc с Tab перестают работать в окне
+        btn.setAttribute('aria-disabled', 'true'); btn.setAttribute('aria-busy', 'true');
+        Promise.resolve().then(run).catch(function (x) { if (err) err.textContent = errText(x); }).then(function () { btn.removeAttribute('aria-disabled'); btn.removeAttribute('aria-busy'); });
       });
     }
     function value(id) { return document.getElementById(id).value; }
@@ -70,7 +71,7 @@
       var b = e.target.closest('[data-srv]');
       if (b && ACTIONS[b.getAttribute('data-srv')]) { A.closePopover(); ACTIONS[b.getAttribute('data-srv')](b.getAttribute('data-id')); }
     });
-    A.view.addEventListener('input', function () { typed = Date.now(); });
+    document.addEventListener('input', function () { typed = Date.now(); });
 
     /* ======================= Экран входа ======================= */
     var DEMO = '<button class="btn btn-ghost btn-block" type="button" data-srv="guest">' + icon('spark', 'icon-sm') + 'Посмотреть демо без входа</button>';
@@ -173,6 +174,11 @@
       if (A.overlayOpen()) return true;
       var f = document.activeElement, roster = document.getElementById('srv-roster');
       return !!(roster && roster.value.trim()) || (A.view.contains(f) && /^(INPUT|TEXTAREA|SELECT)$/.test(f.tagName) && Date.now() - typed < 10000);
+    }
+    /* Недописанную форму экран входа не закрывает. Но открытое меню, карточка или форма, о которой забыли, не держат данные на экране */
+    function writing() {
+      var roster = document.getElementById('srv-roster');
+      return Date.now() - typed < 600000 && !!(document.getElementById('modal-root') || (roster && roster.value.trim()));
     }
     function onData() {
       var was = A.pilot;
@@ -383,7 +389,7 @@
     function rosterPanel() {
       var today = A.isoOf(new Date());
       return '<section class="panel" aria-labelledby="rs-title"><div class="panel-head"><div><h2 id="rs-title">Состав <span class="badge plain mute">' + A.pilot.athletes.length + '</span></h2><p>Только состав и отметки о чек-инах, без ответов спортсменов</p></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-ghost btn-sm" type="button" data-action="team-links">' + icon('link', 'icon-sm') + 'Ссылки на чек-ин</button><button class="btn btn-ghost btn-sm" type="button" data-srv="roster-add">' + icon('plus', 'icon-sm') + 'Добавить</button></div></div>' +
-        '<div class="table-wrap"><table class="table"><caption class="sr-only">Состав команды</caption><thead><tr><th scope="col">Спортсмен</th><th scope="col">Номер</th><th scope="col">Чек-ин сегодня</th><th scope="col">Согласие на данные о здоровье</th><th scope="col"><span class="sr-only">Действия</span></th></tr></thead><tbody>' +
+        '<div class="table-wrap"><table class="table"><caption class="sr-only">Состав команды</caption><thead><tr><th scope="col">Спортсмен</th><th scope="col">Номер</th><th scope="col">Чек-ин сегодня</th><th scope="col">Согласие</th><th scope="col"><span class="sr-only">Действия</span></th></tr></thead><tbody>' +
         A.model.athletes.map(function (a) {
           var r = (A.pilot.records[a.id] || {})[today];
           return '<tr tabindex="-1" style="cursor:default"><td><span class="person">' + A.avatar(a) + '<span><b>' + esc(a.short) + '</b><span>' + esc(a.posName) + '</span></span></span></td><td class="num">' + (a.num == null ? '—' : esc(a.num)) + '</td>' +
@@ -402,7 +408,7 @@
       var coverage = n ? Math.round(filled / (n * 7) * 100) : 0, health = ath.filter(function (a) { return A.consentOf(a.id, 'health'); }).length;
       var shown = (adm.audit || []).filter(function (e) { return A.auditMatch(e, f); });
       function kpi(title, ic, cls, val, foot) { return '<article class="panel kpi"><div class="kpi-top"><span>' + title + '</span><span class="kpi-ic ' + cls + '">' + icon(ic, 'icon-sm') + '</span></div><div class="kpi-mid"><span class="kpi-val">' + val + '</span></div><div class="kpi-foot">' + foot + '</div></article>'; }
-      function sys(t, sub, cls, badge, btn) { return '<div class="sys-row"><span class="grow"><b>' + t + '</b><span>' + sub + '</span></span>' + (btn || '') + '<span class="badge ' + cls + '">' + badge + '</span></div>'; }
+      function sys(t, sub, cls, badge, btn) { return '<div class="sys-row"><span class="grow"><b>' + t + '</b><span>' + sub + '</span></span>' + (btn || '') + (badge ? '<span class="badge ' + cls + '">' + badge + '</span>' : '') + '</div>'; }
       return A.pageHead('admin', '<button class="btn btn-ghost" type="button" data-action="audit-export">' + icon('download') + '<span class="lbl">Журнал в CSV</span></button>') +
         '<div class="grid g-4">' +
           kpi('Спортсмены', 'users', 'i', n, '<span class="delta flat">' + num(A.recordCount()) + '</span>записей в базе') +
@@ -410,15 +416,15 @@
           kpi('Согласия на данные', 'shield', 'v', health + '<small>/ ' + n + '</small>', '<span class="delta ' + (health === n ? 'up' : 'down') + '">' + (n - health) + '</span>без отметки о согласии') +
           kpi('Сотрудники', 'admin', 'o', adm.members ? list.filter(function (u) { return u.active; }).length : '…', '<span class="delta flat">' + list.filter(function (u) { return !u.joined; }).length + '</span>ещё не задали пароль') +
         '</div>' +
-        '<div class="grid g-main">' + membersPanel() +
+        membersPanel() + (n ? '' : setupPanels()) +
+        '<div class="grid ' + (n ? 'g-main' : '') + '">' + (n ? rosterPanel() : '') +
           '<section class="panel" aria-labelledby="sc-title"><div class="panel-head"><div><h2 id="sc-title">Безопасность и данные</h2><p>Рабочее пространство «' + esc(A.pilot.team.name) + '»</p></div></div><div class="panel-body" style="display:flex;flex-direction:column;gap:10px">' +
-            sys('Название команды', esc(A.pilot.team.name) + (A.pilot.team.sport ? ' · ' + esc(A.pilot.team.sport) : ''), 'mute', 'Команда', '<button class="btn btn-quiet btn-sm" type="button" data-srv="rename">Изменить</button>') +
+            sys('Название', esc(A.pilot.team.name) + (A.pilot.team.sport ? ' · ' + esc(A.pilot.team.sport) : ''), '', '', '<button class="btn btn-quiet btn-sm" type="button" data-srv="rename">Изменить</button>') +
             sys('Хранение', 'База на сервере. Профили и записи спортсменов зашифрованы, доступ — по ролям', 'ok', 'Сервер') +
             sys('Ключ ссылок чек-ина', 'Создан ' + A.agoText(A.pilot.team.linkKeyAt), 'ok', 'Активен', '<button class="btn btn-quiet btn-sm" type="button" data-action="rotate-key">Сменить</button>') +
-            sys('Перенос из браузера', 'Команда из браузера или файла резервной копии', 'mute', 'По желанию', '<button class="btn btn-quiet btn-sm" type="button" data-srv="import">Перенести</button>') +
+            sys('Перенос из браузера', 'Команда из этого браузера или файла резервной копии', '', '', '<button class="btn btn-quiet btn-sm" type="button" data-srv="import">Перенести</button>') +
             sys('Модели ИИ v' + mv, 'Прогноз готовности считает сервер, риск травмы — браузер', 'ok', 'Активно') +
           '</div></section></div>' +
-        (n ? rosterPanel() : setupPanels()) +
         '<div class="grid g-main"><section class="panel" aria-labelledby="au-title"><div class="panel-head"><div><h2 id="au-title">Журнал аудита</h2><p>Кто, что и когда сделал. Записи ведёт сервер, изменить или очистить их из кабинета нельзя</p></div></div>' +
           '<div class="table-tools"><div class="left">' + A.auditSeg(f) + '</div></div>' +
           '<div class="audit-list">' + (shown.map(A.auditRow).join('') || '<div class="empty">' + icon(adm.audit ? 'search' : 'refresh') + (adm.audit ? 'В этой категории среди загруженных событий ничего нет.' : esc(adm.error || 'Загружаю журнал…')) + '</div>') + '</div>' +

@@ -148,7 +148,8 @@
   ServerError.prototype.name = 'ServerError';
   function isNet(e) { return !(e instanceof ServerError) || e.status >= 500 || e.status === 429; }
 
-  /* opts: api, role() — от чьего имени работает сотрудник, busy() — заполняет ли он сейчас форму,
+  /* opts: api, role() — от чьего имени работает сотрудник, busy() — открыты ли у него окно, меню или поле ввода,
+     writing() — есть ли недописанная форма,
      onData() — рабочая копия заменена, onStatus() — сменилась связь или очередь,
      onLost(code) — сеанс закончился или доступ закрыт, onRejected([{message}]) */
   function create(opts) {
@@ -234,7 +235,7 @@
     function lost(code) { base = seen = S.pilot = null; stale = false; if (opts.onLost) opts.onLost(code); }
     function failed(e, poll) {
       if (e instanceof ServerError && e.code === 'signed_out') {
-        if (poll && opts.busy && opts.busy()) return;      // открыта форма: экран входа появится, когда её закроют или сохранят
+        if (poll && opts.writing && opts.writing()) return;      // экран входа появится, когда форму сохранят, закроют или забудут
         S.user = null; lost('signed_out'); return;
       }
       if (e instanceof ServerError && e.code === 'no_team') { lost('no_team'); return; }
@@ -275,10 +276,8 @@
     /* Сравнить рабочую копию с тем, что видел пользователь, и отправить разницу */
     S.save = function () {
       if (!S.pilot) return;
-      var ops = diff(seen, S.pilot);
-      if (!ops.length) return;
-      ops.forEach(function (o) { applyOp(seen, o, S.user.name); outbox.push(o); });
-      persist(); send();
+      diff(seen, S.pilot).forEach(function (o) { applyOp(seen, o, S.user.name); outbox.push(o); });
+      if (outbox.length) { persist(); send(); }           // в очереди могут быть и действия из op()
     };
     /* Действие, которое нельзя выразить разницей полей: удалить день целиком или перенести его. Затем — save() */
     S.op = function (o) { applyOp(seen, o, S.user.name); outbox.push(o); persist(); };

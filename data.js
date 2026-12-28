@@ -98,7 +98,7 @@
 
   /* Команда на сервере: прогноз приходит готовым. Модели нужны настроение и стресс, а их видит только психолог */
   function serverForecast(f) {
-    return f ? { value: f.v, lo: f.lo, hi: f.hi, pLow: f.p, lowRate: ML.models.readiness.low_rate, groups: ML.READINESS_GROUPS.map(function (name, i) { return { name: name, v: f.g[i] }; }) } : null;
+    return f ? { value: f.v, lo: f.lo, hi: f.hi, pLow: f.p, lowRate: ML.models.readiness.low_rate, groups: ML.READINESS_GROUPS.map(function (name, i) { return { name: name, v: f.g[i] }; }).filter(function (g) { return g.v != null; }) } : null;   // вклад скрытых от роли ответов сервер не присылает
   }
 
   function applyML(a) {

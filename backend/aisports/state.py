@@ -12,7 +12,7 @@ from sqlalchemy import select
 
 from . import records
 from .changes import DECISION_ROLES
-from .forecast import derive
+from .forecast import derive, trimmed
 from .models import Athlete, Consent, DayRecord, Decision
 from .services import Services
 from .teamdata import TeamData
@@ -97,11 +97,18 @@ def _derived(svc: Services, data: TeamData, roles: frozenset[str], athletes: lis
             rows = {row.day: data.unseal(row) for row in found}
         return derive(rows, today, svc.model.predict)
 
+    hidden = records.hidden_fields(roles)
+
+    def shown(day: dict[str, Any], summary: bool) -> dict[str, Any]:
+        out = dict(day) if summary else {k: v for k, v in day.items() if k == "fc"}
+        if "fc" in out:
+            out["fc"] = trimmed(out["fc"], hidden)
+        return out
+
     out = {}
     for a in athletes:
         value = svc.derived.get(a.id, a.rev, today, lambda a=a: compute(a))
         # Обобщённый статус уходит тренеру только с согласия спортсмена (матрица доступа)
-        if not roles & {"doctor", "psych"} and not consents.get(a.public_id, {}).get("coach"):
-            value = {d: {"fc": v["fc"]} for d, v in value.items() if "fc" in v}
-        out[a.public_id] = value
+        summary = bool(roles & {"doctor", "psych"}) or consents.get(a.public_id, {}).get("coach", False)
+        out[a.public_id] = {d: v for d, day in value.items() if (v := shown(day, summary))}
     return out

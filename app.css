@@ -134,6 +134,7 @@ button.team-card:hover { border-color: var(--line-strong); background: var(--pan
 .panel-head h2 { margin: 0; font-size: 16.5px; font-weight: 650; letter-spacing: -0.022em; display: flex; align-items: center; gap: 8px; }
 .panel-head p { margin: 3px 0 0; font-size: 13px; color: var(--muted); }
 .panel-body { padding: 16px 20px 20px; }
+.panel-foot span > .icon-sm { display: inline-block; vertical-align: -3px; }
 .panel-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 20px; border-top: 1px solid var(--line); font-size: 12.5px; color: var(--muted); }
 
 /* hero banner */
@@ -480,6 +481,7 @@ button.list-row:hover, a.list-row:hover { background: var(--hover); }
 .staff-table tr.staff-off td { opacity: 0.55; }
 .staff-table tr.staff-off .switch, .staff-table tr.staff-off .icon-btn { opacity: 1; }
 .staff-table td { vertical-align: middle; }
+.staff-table .switch { display: inline-block; vertical-align: middle; }
 .sys-row { display: flex; align-items: center; gap: 12px; padding: 11px 13px; border-radius: 12px; background: var(--panel-2); border: 1px solid var(--line); }
 .sys-row .grow b { display: block; font-size: 13.5px; }
 .sys-row .grow span { display: block; font-size: 12.5px; color: var(--muted); margin-top: 1px; }
@@ -536,6 +538,9 @@ button.list-row:hover, a.list-row:hover { background: var(--hover); }
 .journal-table td, .journal-table th { white-space: nowrap; }
 .j-actions { display: flex; gap: 6px; justify-content: flex-end; }
 .j-actions .icon-btn { width: 36px; height: 36px; }
+/* в таблице ячейка остаётся ячейкой: иначе линия строки обрывается */
+.table td.j-actions { display: table-cell; text-align: right; }
+.table td.j-actions .icon-btn { display: inline-grid; vertical-align: middle; margin-left: 6px; }
 .je-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 @media (min-width: 640px) { .je-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 

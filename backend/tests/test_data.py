@@ -69,6 +69,19 @@ def test_coach_gets_status_only_with_consent(staff: dict[str, Browser]) -> None:
     assert staff["coach"].state()["derived"]["p1"][iso].keys() == {"fc"}
 
 
+def test_forecast_gives_no_clue_to_hidden_answers(staff: dict[str, Browser]) -> None:
+    """Вклад стресса и настроения в прогноз видит только психолог, вклад нагрузки — врач и тренер."""
+    def forecast(who: str) -> dict[str, Any]:
+        return staff[who].state()["derived"]["p1"][today()]["fc"]
+
+    full = forecast("all")
+    assert all(full["g"])
+    for who, hidden in (("doctor", 3), ("coach", 3), ("psych", 4)):
+        assert forecast(who) == {  # остальное — с точностью экрана: по точным числам ответ можно вычислить
+            **{k: round(full[k], 1) for k in ("v", "lo", "hi")}, "p": round(full["p"], 2),
+            "g": [None if i == hidden else round(g, 1) for i, g in enumerate(full["g"])]}
+
+
 # ---------- правки ----------
 def test_two_people_edit_one_day(staff: dict[str, Browser]) -> None:
     """Правят разные поля одной записи — сохраняется и то и другое."""

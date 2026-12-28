@@ -87,7 +87,7 @@ function server() {
 async function tab(srv, opt = {}) {
   const b = opt.browser || browser(), log = { data: 0, lost: [], rejected: [], status: 0 };
   const lib = load({ fetch: srv.fetch(opt.hidden), localStorage: b.localStorage, navigator: b.navigator });
-  const s = lib.create({ api: '/api', role: () => 'doctor', busy: () => !!opt.busy, onData: () => log.data++, onStatus: () => log.status++, onLost: (c) => log.lost.push(c), onRejected: (r) => log.rejected.push(...r) });
+  const s = lib.create({ api: '/api', role: () => 'doctor', busy: () => !!opt.busy, writing: () => !!opt.writing, onData: () => log.data++, onStatus: () => log.status++, onLost: (c) => log.lost.push(c), onRejected: (r) => log.rejected.push(...r) });
   await s.me();
   if (opt.open !== false) await s.open(T);
   return { s, log, b, opt, rec: (id, d) => (s.pilot.records[id] = s.pilot.records[id] || {})[d] || (s.pilot.records[id][d] = {}) };
@@ -182,6 +182,15 @@ test('скрытые поля остаются на сервере, даже е�
   assert.deepEqual(copy(srv.team(T).records.a1[DAY]), { mood: 2, src: 'athlete', ci_ts: 5 });
   coach.s.op({ op: 'record.delete', athlete: 'a1', day: DAY }); delete coach.s.pilot.records.a1[DAY]; coach.s.save(); await coach.s.flush();
   assert.equal(srv.team(T).records.a1[DAY], undefined);
+});
+
+test('удаление дня уходит сразу, а не со следующим опросом', async () => {
+  const srv = seeded(), one = await tab(srv);
+  one.s.op({ op: 'record.delete', athlete: 'a1', day: DAY }); delete one.s.pilot.records.a1[DAY]; one.s.save();
+  await until(() => !srv.team(T).records.a1[DAY], 'день удалён на сервере');
+  const n = srv.requests.length;
+  one.s.save(); await tick(20);
+  assert.equal(srv.requests.length, n, 'сохранять нечего — запроса нет');
 });
 
 test('ответ потерялся: правка отправлена ещё раз и не задвоилась', async () => {
@@ -288,16 +297,16 @@ test('сеанс закончился: правки дождались ново�
 test('сеанс закончился, пока открыта форма: она не исчезает, экран входа — после неё', async () => {
   const srv = seeded(), one = await tab(srv);
   assert.deepEqual(copy(one.s.pilot.roles), ['admin', 'doctor']);
-  srv.signedOut = true; one.opt.busy = true;
+  srv.signedOut = true; one.opt.busy = one.opt.writing = true;
   await one.s.sync();
   assert.deepEqual(one.log.lost, []); assert.equal(one.rec('a1', DAY).fatigue, 4);
   one.rec('a1', DAY).fatigue = 2; one.s.save();                                  // форму сохранили — сервер ответил «войдите»
   await until(() => one.log.lost.length);
   assert.equal(one.s.unsent(), 1);
-  await one.s.signIn('a@b', 'x'); await one.s.open(T); one.opt.busy = false; await one.s.flush();
+  await one.s.signIn('a@b', 'x'); await one.s.open(T); one.opt.busy = one.opt.writing = false; await one.s.flush();
   assert.equal(srv.team(T).records.a1[DAY].fatigue, 2);
-  srv.signedOut = true; await one.s.sync();
-  assert.deepEqual(one.log.lost, ['signed_out', 'signed_out'], 'формы нет — вход просим сразу');
+  srv.signedOut = true; one.opt.busy = true; await one.s.sync();
+  assert.deepEqual(one.log.lost, ['signed_out', 'signed_out'], 'открыто только меню или карточка — вход просим сразу');
 });
 
 test('большая правка уходит частями; год данных для 40 человек обрабатывается быстро', async () => {

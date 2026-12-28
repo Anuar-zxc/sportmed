@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import json
 import math
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence, Set
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
@@ -21,6 +21,8 @@ GROUPS = (
     ("stress", "mood"),
     ("srpe_today", "srpe7_rel", "acwr_srpe", "monotony7_srpe"),
 )
+# Из каких полей записи складывается вклад каждой группы
+SOURCES = ({"readiness"}, {"fatigue", "soreness"}, {"sleep_hours", "sleep_quality"}, {"stress", "mood"}, {"srpe"})
 MIN_SPAN, MAX_SPAN = 84, 420  # столько дней истории берёт кабинет (data.js)
 FORECAST_DAYS = 16  # кабинет показывает прогноз на срез не старше 14 дней
 
@@ -128,6 +130,21 @@ class ReadinessModel:
             "p": round(low, 5),
             "g": [round(sum(contribution[k] for k in g), 4) for g in GROUPS],
         }
+
+
+def trimmed(fc: Mapping[str, Any], hidden: Set[str]) -> Mapping[str, Any]:
+    """Прогноз для сотрудника, которому видны не все ответы.
+
+    Вклад скрытых полей не отдаём, остальное — с точностью, с которой его показывает кабинет: веса модели
+    открыты, и по точным числам скрытый ответ легко вычислить.
+    """
+    if not any(s & hidden for s in SOURCES):
+        return fc
+    return {
+        **{k: round(fc[k], 1) for k in ("v", "lo", "hi")},
+        "p": round(fc["p"], 2),
+        "g": [None if s & hidden else round(g, 1) for g, s in zip(fc["g"], SOURCES, strict=True)],
+    }
 
 
 def status(r: Record) -> str:
