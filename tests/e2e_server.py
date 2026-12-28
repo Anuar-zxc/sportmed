@@ -93,6 +93,7 @@ def _stop() -> None:
 
 
 os.environ["E2E_BASE"] = BASE
+import a11y  # noqa: E402
 import e2e  # noqa: E402
 
 e2e.TESTS.clear()
@@ -653,6 +654,140 @@ def journal_edits_and_deletion(b):
     doc.p.click('#modal-root button[type="submit"]')
     until(lambda: [a["id"] for a in t["doctor"].state()["athletes"]] == ["a2"], "спортсмен не удалился")
     close(pg, doc)
+
+
+# ------------------------------------------------------------------ доступность (axe-core, обе темы)
+def filled_team() -> Team:
+    t = Team()
+    days = range(40)
+    t["psych"].send(*[{"op": "record.patch", "athlete": "a1", "day": iso(i), "set": {"readiness": 4 + i % 5, "fatigue": 2 + i % 3, "soreness": 3, "sleep_quality": 4, "mood": 2 + i % 3, "stress": 2 + i % 2, "sleep_hours": 7.5, "note": "Плохо спал" if i == 0 else None}} for i in days])
+    t["doctor"].send(*[{"op": "record.patch", "athlete": "a1", "day": iso(i), "set": {"srpe": 300 + 20 * (i % 7), "rpe": 5, "sessions": 1}} for i in days])
+    t["admin"].send({"op": "consent.set", "athlete": "a1", "kind": "coach", "given": True})
+    return t
+
+
+def axe(pg: Page, screen: str) -> None:
+    """Экран без нарушений WCAG 2.1 AA — и без предупреждений — в светлой и тёмной теме."""
+    code = a11y.axe_source()
+    if code is None:
+        return
+    pg.p.emulate_media(reduced_motion="reduce")
+    for theme in ("light", "dark"):
+        pg.p.evaluate("t => document.documentElement.setAttribute('data-theme', t)", theme)
+        pg.p.wait_for_timeout(350)
+        pg.p.evaluate(code + ";0")
+        found = pg.p.evaluate("tags => axe.run(document, {runOnly: {type: 'tag', values: tags}})", a11y.TAGS)["violations"]
+        assert not found, f"{screen} [{theme}]: " + "; ".join(f"{v['id']} — {n['html'][:150]} {n.get('failureSummary', '')[:200]}" for v in found for n in v["nodes"][:3])
+    pg.p.evaluate("document.documentElement.setAttribute('data-theme', 'light')")
+
+
+@test
+def accessible_entrance(b):
+    """Вход, личная ссылка и «нет связи» — на компьютере и на телефоне."""
+    link = Team.create("Новая", f"a11y-{secrets.token_hex(3)}@team.test")
+    for mobile in (False, True):
+        kind = "телефон" if mobile else "компьютер"
+        pg = Page(b, mobile=mobile, no_profile=True).go("/app", 300)
+        pg.p.wait_for_selector("#si-email")
+        pg.p.wait_for_timeout(200)
+        assert pg.p.evaluate("document.activeElement.id") == ("wc-title" if mobile else "si-email")
+        assert pg.p.evaluate("document.getElementById('wc-title').getBoundingClientRect().top") > 0, "заголовок должен быть на экране"
+        pg.p.click('#wc-form button[type="submit"]')
+        wait_text(pg, "#welcome [data-err]", "Введите почту")
+        axe(pg, f"вход, {kind}")
+        pg.p.goto("about:blank")
+        pg.p.goto(link)
+        pg.p.wait_for_selector("#jn-pass")
+        axe(pg, f"личная ссылка, {kind}")
+        WEB.api_down = True
+        pg.p.goto(BASE + "/app")
+        wait_text(pg, "#welcome", "Нет связи с сервером")
+        axe(pg, f"нет связи, {kind}")
+        WEB.api_down = False
+        expect(pg, "http 502")
+        close(pg)
+
+
+@test
+def accessible_admin(b):
+    """Экраны администратора: сотрудники, окна, пустая команда, телефон."""
+    t = filled_team()
+    pg = t.open(b, "admin")
+    wait_text(pg, "#view", NAMES["coach"])
+    axe(pg, "администрирование")
+    pg.p.click('[data-srv="member-add"]')
+    pg.p.click('#modal-root button[type="submit"]')
+    wait_text(pg, "#modal-root [data-err]", "имя")
+    axe(pg, "новый сотрудник")
+    pg.p.keyboard.press("Escape")
+    pg.p.locator("#view tr", has_text=NAMES["coach"]).locator('[data-srv="member-link"]').click()
+    if pg.p.locator("#ln-url").count() == 0:
+        pg.p.click('#modal-root button[type="submit"]')
+    pg.p.wait_for_selector("#ln-url")
+    axe(pg, "одноразовая ссылка")
+    pg.p.keyboard.press("Escape")
+    pg.go("/app#/settings", 200)
+    axe(pg, "настройки администратора")
+    small = t.open(b, "admin", mobile=True)
+    wait_text(small, "#view", NAMES["coach"])
+    axe(small, "администрирование, телефон")
+    empty = Team(staff=("admin", "doctor"), athletes=())
+    first = empty.open(b, "admin")
+    first.p.wait_for_selector("#srv-roster")
+    axe(first, "пустая команда")
+    close(pg, small, first)
+
+
+@test
+def accessible_staff_pages(b):
+    """Разделы врача, тренера и психолога, их окна и строка «нет связи»."""
+    t = filled_team()
+    for role, pages in (("doctor", ("overview", "athletes", "twin/a1", "medical", "recommendations", "settings", "help")), ("coach", ("twin/a1", "reports")), ("psych", ("overview", "twin/a1"))):
+        pg = t.open(b, role)
+        for page in pages:
+            pg.go(f"/app#/{page}", 200)
+            axe(pg, f"{role} · {page}")
+        if role == "doctor":
+            pg.go("/app#/twin/a1", 200)
+            for button, name in (('[data-action="checkin"]', "чек-ин"), ('[data-action="athlete-link"]', "ссылка спортсмена"), (f'[data-jedit="{iso(1)}"]', "запись журнала"), (f'[data-jdel="{iso(1)}"]', "удаление записи")):
+                pg.p.click(button)
+                pg.p.wait_for_selector("#modal-root")
+                pg.p.wait_for_timeout(300)
+                axe(pg, name)
+                pg.p.keyboard.press("Escape")
+            pg.go("/app#/settings", 200)
+            pg.p.click('[data-srv="import"]')
+            axe(pg, "перенос команды")
+            pg.p.keyboard.press("Escape")
+            pg.go("/app#/athletes", 200)
+            pg.p.click('tr[data-open="a1"]')
+            axe(pg, "карточка спортсмена")
+            pg.p.keyboard.press("Escape")
+            WEB.api_down = True
+            sync(pg)
+            pg.p.wait_for_selector("#sync-pill")
+            axe(pg, "нет связи")
+            WEB.api_down = False
+            expect(pg, "http 502")
+        close(pg)
+
+
+@test
+def accessible_phone(b):
+    """Страница чек-ина на телефоне: форма, ожидание связи, отправленный ответ."""
+    t = Team(staff=("admin", "psych"))
+    ph = Page(b, mobile=True, no_profile=True)
+    ph.go("/checkin#" + t["psych"].call("POST", f"/teams/{t.id}/invites", {"athletes": ["a1"]})[0]["hash"], 300)
+    axe(ph, "форма чек-ина")
+    ph.p.click('[data-scale="readiness"] button[data-v="7"]')
+    ph.ctx.set_offline(True)
+    ph.p.click("#ci-submit")
+    wait_text(ph, "#ci-done", "Нет связи")
+    axe(ph, "ответ ждёт связи")
+    ph.ctx.set_offline(False)
+    wait_text(ph, "#ci-done", "Ответ отправлен")
+    axe(ph, "ответ отправлен")
+    close(ph)
 
 
 if __name__ == "__main__":

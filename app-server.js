@@ -77,7 +77,16 @@
     var DEMO = '<button class="btn btn-ghost btn-block" type="button" data-srv="guest">' + icon('spark', 'icon-sm') + 'Посмотреть демо без входа</button>';
     var TERMS = '<p class="wc-foot">Входя, вы принимаете <a href="/terms">условия использования</a> и <a href="/privacy">политику конфиденциальности</a>. Платформа не является медицинским изделием.</p>';
     function loading(text) { A.openWelcome('<h1 id="wc-title">Открываю кабинет</h1><p class="wc-sub" role="status">' + text + '</p>'); }
-    function focusIn(id) { setTimeout(function () { var el = document.getElementById(id); if (el) el.focus(); }, 80); }
+    /* На телефоне фокус в поле открывает клавиатуру и уводит заголовок с экрана, поэтому там его получает заголовок */
+    function focusIn(id) {
+      var touch = window.matchMedia('(pointer: coarse)').matches;
+      setTimeout(function () {
+        var el = document.getElementById(touch ? 'wc-title' : id);
+        if (!el) return;
+        if (touch) el.tabIndex = -1;
+        el.focus({ preventScroll: touch });
+      }, 80);
+    }
 
     function signInScreen(msg) {
       var f = A.openWelcome('<h1 id="wc-title">Вход в кабинет</h1>' +
@@ -202,9 +211,10 @@
     function paintStatus() {
       var pill = document.getElementById('sync-pill'), n = S.unsent();
       A.paintTeam();
-      if (!A.isPilot() || S.online) { if (pill) pill.remove(); return; }
+      if (!A.isPilot() || S.online) { if (pill) { pill.remove(); document.documentElement.style.removeProperty('--pill'); } return; }
       if (!pill) { pill = document.createElement('div'); pill.id = 'sync-pill'; pill.className = 'sync-pill'; pill.setAttribute('role', 'status'); document.body.appendChild(pill); }
       pill.innerHTML = icon('alert', 'icon-sm') + '<span>' + (n ? 'Нет связи с сервером. ' + edits(n) + ' ' + plural(n, 'сохранена', 'сохранены', 'сохранено') + ' в этом браузере и ' + plural(n, 'уйдёт', 'уйдут', 'уйдёт') + ', когда связь появится' : 'Нет связи с сервером. Показаны последние загруженные данные') + '</span>';
+      document.documentElement.style.setProperty('--pill', pill.offsetHeight + 8 + 'px');      // всплывающие сообщения встают над этой строкой
     }
     function onRejected(list) {
       toast(list.length === 1 ? 'Не сохранено: ' + list[0].message : 'Не сохранено правок: ' + list.length + '. ' + list[0].message, 'alert');
