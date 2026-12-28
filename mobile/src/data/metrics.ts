@@ -1,11 +1,11 @@
-/* Показатели для экранов C1 и C2. Свои данные — из журнала браслета (bandLog); METRICS — примеры,
- * их видно только в режиме примеров и всегда с подписью. */
+/* Показатели для экранов C1 и C2. Свои данные — ответ сервера, поверх него — то, что ещё не отправлено с этого
+ * телефона. METRICS — примеры, их видно только в режиме примеров и всегда с подписью. */
 import { bandLog } from './bandLog';
 import { journalStore } from './checkin';
 import { spaced, useStepsByDay } from './steps';
 import { dayKey, last7Days, lastDates, weekday, hours } from './dates';
+import { useMine } from './link';
 import { useDemo } from './settings';
-import type { BandDay } from '@/band/types';
 import type { IconName } from '@/ui/icons';
 import type { MetricKey } from '@/ui/tokens';
 
@@ -29,19 +29,16 @@ export const METRICS: Record<MetricId, MetricInfo> = {
 export const METRIC_ORDER: MetricId[] = ['pulse', 'hrv', 'sleep', 'spo2', 'temp', 'steps'];
 export const withUnit = (m: MetricView) => (m.value == null ? '—' : `${m.value}${m.unit ? ' ' + m.unit : ''}`);
 
-const PICK: Record<Exclude<MetricId, 'hrv' | 'sleep' | 'steps'>, (d: BandDay['summary']) => number | null> = {
-  pulse: (d) => d.restingHr, spo2: (d) => d.nightSpo2, temp: (d) => d.nightTemp,
-};
 const NOTE: Record<MetricId, string> = {
-  pulse: 'Самый спокойный пульс за день — без движения',
+  pulse: 'Самый спокойный пульс за день — без движения. Норма появится после 4 дней с браслетом',
   hrv: 'RMSSD из вашего ЭКГ. Снимайте утром, в одно и то же время',
   sleep: 'Сколько вы спали — по утреннему чек-ину',
   spo2: 'Среднее за ночь — браслет меряет раз в 10 минут',
-  temp: 'Среднее за ночь по датчику на запястье. Градусник это не заменяет',
+  temp: 'Отклонение от вашей нормы по датчику на запястье. Появится после 3 ночей. Градусник это не заменяет',
   steps: 'Браслет или телефон — что насчитал больше',
 };
 const NORM_DAYS = 7;
-const fmt = (id: MetricId, v: number) => (id === 'temp' ? v.toFixed(1).replace('.', ',') : id === 'steps' ? spaced(v) : id === 'sleep' ? hours(v) : String(Math.round(v)));
+const fmt = (id: MetricId, v: number) => (id === 'temp' ? (v > 0 ? '+' : '') + v.toFixed(1).replace('.', ',') : id === 'steps' ? spaced(v) : id === 'sleep' ? hours(v) : String(Math.round(v)));
 const mean = (a: number[]) => a.reduce((x, y) => x + y, 0) / a.length;
 
 /** Все показатели за 7 или 30 дней: за неделю — последнее значение, за месяц — среднее. */
@@ -50,13 +47,16 @@ export function useMetrics(range: 7 | 30 = 7): Record<MetricId, MetricView> {
   const log = bandLog.use();
   const journal = journalStore.use();
   const steps = useStepsByDay();
+  const mine = useMine();
   if (demo) return Object.fromEntries(METRIC_ORDER.map((id) => [id, { ...METRICS[id], days: last7Days() }])) as Record<MetricId, MetricView>;
   const series = (id: MetricId): [string, number][] => {
     const byDay: Record<string, number | null | undefined> = {};
-    if (id === 'hrv') [...log.ecg].reverse().forEach((e) => { if (e.rmssd) byDay[dayKey(new Date(e.t))] = e.rmssd; });
-    else if (id === 'sleep') Object.entries(journal).forEach(([d, m]) => { byDay[d] = m.sleepHours; });
-    else if (id === 'steps') Object.assign(byDay, steps);
-    else Object.entries(log.days).forEach(([d, sum]) => { byDay[d] = PICK[id](sum); });
+    mine?.days.forEach((d) => { byDay[dayKey(d.date)] = id === 'pulse' ? d.rhr : id === 'hrv' ? d.band?.hrv : id === 'sleep' ? d.sleep : id === 'temp' ? d.temp : id === 'spo2' ? d.band?.day?.nightSpo2 : d.band?.day?.steps; });
+    const put = (d: string, v?: number | null) => { if (v != null) byDay[d] = v; };
+    if (id === 'hrv') [...log.ecg].reverse().forEach((e) => put(dayKey(new Date(e.t)), e.rmssd));
+    else if (id === 'sleep') Object.entries(journal).forEach(([d, m]) => put(d, m.sleepHours));
+    else if (id === 'steps') Object.entries(steps).forEach(([d, v]) => put(d, Math.max(v, byDay[d] ?? 0)));
+    else if (id !== 'temp') Object.entries(log.days).forEach(([d, x]) => put(d, id === 'pulse' ? x.restingHr : x.nightSpo2));
     return Object.entries(byDay).filter((e): e is [string, number] => e[1] != null).sort(([a], [b]) => (a < b ? -1 : 1));
   };
   const from = lastDates(range)[0];
@@ -64,10 +64,14 @@ export function useMetrics(range: 7 | 30 = 7): Record<MetricId, MetricView> {
     const all = series(id), shown = all.filter(([d]) => d >= from), v = shown.map(([, x]) => x);
     const past = all.slice(0, -1).map(([, x]) => x);
     let norm: [number, number] | undefined;
-    if (all.length >= NORM_DAYS && id !== 'steps') { const m = mean(past), sd = Math.sqrt(mean(past.map((x) => (x - m) ** 2))) || 1; norm = [m - sd, m + sd]; }
+    /* Пульс и температуру сравниваем так же, как сайт: +5 ударов и +0,5 °C к личной норме — уже сигнал. */
+    const base = mine?.days.at(-1)?.rhrBase;
+    if (id === 'pulse' && base != null) norm = [base - 5, base + 4.9];
+    else if (id === 'temp') norm = all.length ? [-0.5, 0.49] : undefined;
+    else if (id !== 'pulse' && all.length >= NORM_DAYS && id !== 'steps') { const m = mean(past), sd = Math.sqrt(mean(past.map((x) => (x - m) ** 2))) || 1; norm = [m - sd, m + sd]; }
     const now = v.length ? (range === 30 ? mean(v) : v[v.length - 1]) : null;
     const chip = now == null ? 'нет данных' : range === 30 ? 'в среднем за 30 дней' : norm ? (now < norm[0] ? 'ниже вашей нормы' : now > norm[1] ? 'выше вашей нормы' : 'в вашей норме')
-      : id === 'steps' ? 'за последний день' : `до вашей нормы: ${all.length} из ${NORM_DAYS}`;
+      : id === 'steps' ? 'за последний день' : id === 'pulse' ? 'личной нормы ещё нет' : `до вашей нормы: ${all.length} из ${NORM_DAYS}`;
     const days = range === 7 ? shown.map(([d]) => weekday(d)) : shown.length ? [shown[0][0], shown[shown.length - 1][0]].map((d) => `${d.slice(8)}.${d.slice(5, 7)}`) : [];
     return [id, { ...METRICS[id], value: now == null ? null : fmt(id, now), chip, note: NOTE[id], values: v, values30: undefined, norm, days }];
   })) as Record<MetricId, MetricView>;

@@ -44,8 +44,7 @@ export function HealthForm({ form: f, onFine }: { form: ReturnType<typeof useHea
         <>
           <View style={{ gap: 10 }}><Txt v="body">Можете тренироваться?</Txt><Choices items={PARTICIPATION.map(([key, title]) => ({ key, title, disabled: red && key !== 'none' }))} value={f.part} onChange={f.setPart} /></View>
           <Note label="Подробности для врача" placeholder="Когда началось, что усиливает" value={f.note} onChange={f.setNote} />
-          <Txt v="caption">Тренер увидит только, можете ли вы тренироваться. Место, силу боли и симптомы — врач.</Txt>
-          <Txt v="caption" tone="ink">Запись остаётся на этом телефоне. После сохранения её можно отправить врачу сообщением.</Txt>
+          <Txt v="caption">Уйдёт вместе с чек-ином. Увидят врач и психолог, тренер — нет.</Txt>
         </>
       ) : null}
     </>

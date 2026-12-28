@@ -1,5 +1,4 @@
-/* «Скачать мои данные» и «Удалить аккаунт и данные». Пока нет сервера, все данные лежат
- * на телефоне под ключами sportmed.* — их и отдаём или стираем. */
+/* Записи на телефоне лежат под ключами sportmed.* — их отдаём или стираем. Копию с сервера спортсмену даёт команда. */
 import { Share } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Band } from '@/band';

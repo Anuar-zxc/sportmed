@@ -5,14 +5,17 @@ import { Button, GradientCard, Icon, Screen, Spacer, Txt } from '@/ui/kit';
 import { MetricFill } from '@/ui/MetricFill';
 import { usePalette } from '@/ui/theme';
 import { ON_GRADIENT } from '@/ui/tokens';
-import { useMorning } from '@/data/checkin';
+import { isRed, useMorning } from '@/data/checkin';
+import { consentsOf, useLink } from '@/data/link';
 
 export default function CheckinDone() {
   const P = usePalette();
   const { ecgAt, health } = useMorning();
+  const { waiting, offline, problem, me } = useLink(), c = consentsOf(me);
+  const kept = !(c.personal && c.health) ? 'Чек-ин на телефоне. Уйдёт, когда разрешат сбор данных' : problem || (waiting ? (offline ? 'Связи нет. Отправим, когда она появится' : 'Отправляем…') : '');
   return (
     <Screen footer={<>
-      {health ? <Button title="Отправить врачу" onPress={() => router.push('/send?to=doctor')} /> : null}
+      {health && (kept || isRed(health)) ? <Button title="Написать врачу" onPress={() => router.push('/send?to=doctor')} /> : null}
       <Button kind="secondary" title="На главную" onPress={() => router.dismissTo('/today')} />
     </>}>
       <Spacer />
@@ -21,8 +24,8 @@ export default function CheckinDone() {
           <MetricFill metric="readiness" radius={60} />
           <Icon name="check" size={52} color={ON_GRADIENT.text} />
         </View>
-        <Txt v="h2" style={{ textAlign: 'center' }}>Чек-ин сохранён</Txt>
-        <Txt v="text" style={{ textAlign: 'center' }}>{health ? 'Сама жалоба врачу не уйдёт — отправьте её сообщением' : ecgAt ? 'На утро всё' : 'Осталось одно дело на утро'}</Txt>
+        <Txt v="h2" style={{ textAlign: 'center' }}>{kept ? 'Чек-ин сохранён' : 'Чек-ин отправлен'}</Txt>
+        <Txt v="text" style={{ textAlign: 'center' }}>{kept || (health ? 'Жалобу увидят врач и психолог команды' : ecgAt ? 'На утро всё' : 'Осталось одно дело на утро')}</Txt>
       </View>
       <Spacer />
       {ecgAt ? null : <Pressable accessibilityRole="button" accessibilityLabel="ЭКГ и HRV, 40 секунд" onPress={() => router.replace('/ecg')}>

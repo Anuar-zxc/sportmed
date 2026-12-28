@@ -32,10 +32,10 @@ export default function SignIn() {
   const both = !m || (m.phone && m.email);
   useEffect(() => { if (m && !both) l.setKind(m.email ? 'email' : 'phone'); }, [m, both]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
-    <Screen gap={20} footer={authReady ? undefined : <Button title="Продолжить без аккаунта" onPress={() => router.push('/onboarding/role')} />}>
+    <Screen gap={20} footer={authReady ? undefined : <Button title="Войти по коду команды" onPress={() => router.push('/onboarding/code')} />}>
       <TopBar title="Вход" />
       <Title title={'Войдите\nв SportMed'} />
-      {authReady ? null : <SampleNote text="Сервер аккаунтов ещё не подключён, вход пока не работает. Записи остаются на этом телефоне." />}
+      {authReady ? null : <SampleNote text="Вход по телефону и почте ещё не подключён. Войдите по коду команды." />}
       {both ? <Segmented items={[{ key: 'phone', title: 'Телефон' }, { key: 'email', title: 'Почта' }]} value={l.kind} onChange={(k) => { l.setKind(k); setErr(''); }} /> : null}
       <LoginField l={l} />
       <Field label="Пароль" secret value={password} onChangeText={setPassword} placeholder="Ваш пароль" textContentType="password" autoComplete="current-password" returnKeyType="go" onSubmitEditing={submit} />

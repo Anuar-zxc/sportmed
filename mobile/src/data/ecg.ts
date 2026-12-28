@@ -1,4 +1,5 @@
 /* Состояния ЭКГ (экраны B6.1–B6.5) — по подсказкам, которые присылает band.js. */
+import type { EcgSummary, RawEcg } from '@/band/types';
 import type { IconName } from '@/ui/icons';
 
 export type EcgProblem = 'nocontact' | 'busy' | 'charging' | 'lowbattery' | 'notworn' | 'offline';
@@ -19,4 +20,17 @@ export function problemFromHint(hint: string): EcgProblem | null {
   if (/Мало заряда/.test(hint)) return 'lowbattery';
   if (/не на руке/i.test(hint)) return 'notworn';
   return null;
+}
+
+/** QT, QRS и отметки ритма у band.js лежат внутри ecg — поднимаем их наверх. Уже разложенный замер не меняется. */
+export function flatEcg(r: RawEcg | EcgSummary): EcgSummary {
+  const { ecg, ...rest } = r as RawEcg;
+  return { ...ecg, ...rest };
+}
+
+const LEVEL: Record<number, string> = { 1: 'лёгкая', 2: 'средняя', 3: 'выраженная' };
+/** «степень лёгкая» по самой сильной отметке ритма; null — браслет ничего не отметил. */
+export function rhythmText(a?: { rhythm?: { level: number }[] } | null): string | null {
+  const top = Math.max(0, ...(a?.rhythm ?? []).map((r) => r.level));
+  return top ? `степень ${LEVEL[top] ?? LEVEL[3]}` : null;
 }

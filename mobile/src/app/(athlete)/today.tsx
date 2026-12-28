@@ -5,14 +5,17 @@ import { Chip, Glass, GradientCard, Icon, IconTile, SampleNote, Screen, Txt } fr
 import { ON_GRADIENT, R, type MetricKey } from '@/ui/tokens';
 import { demo } from '@/data/demo';
 import { useBand } from '@/band';
-import { morningDone, useMorning, wellness, wellnessNote } from '@/data/checkin';
+import { morningDone, readinessOf, useMorning } from '@/data/checkin';
+import { useMine } from '@/data/link';
+import { STATUS } from '@/data/team';
+import { SyncNote } from '@/ui/SyncNote';
 import { greeting, hhmm, todayLabel } from '@/data/dates';
 import { useMetrics } from '@/data/metrics';
-import { useSession } from '@/data/session';
+import { firstName, useSession } from '@/data/session';
 import { settingsStore, useDemo } from '@/data/settings';
 import { enablePhoneSteps, spaced, useStepsToday } from '@/data/steps';
 import { useWeekly } from '@/data/weekly';
-import { coachTitle, doctorTitle, useVerdicts } from '@/data/decisions';
+import { verdictTitle } from '@/data/decisions';
 import { MetricFill } from '@/ui/MetricFill';
 import { usePalette } from '@/ui/theme';
 import type { IconName } from '@/ui/icons';
@@ -33,8 +36,9 @@ function StepsCard({ sample }: { sample: boolean }) {
   const P = usePalette();
   const { goal, phoneSteps } = settingsStore.use();
   const real = useStepsToday();
-  const { source } = sample ? { source: 'браслет' } : real;
-  const value = sample ? 4800 : phoneSteps ? real.value ?? 0 : real.value || null; // ноль без шагомера телефона — предлагаем включить
+  const known = useMine()?.today.band, onServer = Math.max(known?.day?.steps ?? 0, known?.steps ?? 0); // что браслет уже передал раньше
+  const source = sample || onServer > (real.value ?? 0) ? 'браслет' : real.source;
+  const value = sample ? 4800 : phoneSteps ? Math.max(real.value ?? 0, onServer) : Math.max(real.value ?? 0, onServer) || null; // ноль без шагомера телефона — предлагаем включить
   const enable = () => enablePhoneSteps().then((ok) => { if (!ok) Alert.alert('Шагомер недоступен', 'Разрешите SportMed доступ к движению в настройках телефона или подключите браслет'); }).catch(() => undefined);
   const pct = value == null ? 0 : Math.min(1, value / goal);
   return (
@@ -67,14 +71,14 @@ function ActionRow({ icon, title, sub, done, href, last }: { icon: IconName; tit
   );
 }
 
-/** Что решили тренер и врач. */
+/** Решение врача или тренера на сегодня. */
 function StaffWord() {
-  const v = useVerdicts('me');
-  const rows = [v.doctor && { who: 'Врач', icon: 'stetho' as IconName, title: doctorTitle(v.doctor)!, text: v.doctor.comment }, v.coach && { who: 'Тренер сегодня', icon: 'whistle' as IconName, title: coachTitle(v.coach)!, text: v.coach.comment }].filter((x) => !!x);
-  if (!rows.length) return null;
+  const d = useMine()?.decision;
+  if (!d) return null;
   return (
-    <Glass style={{ padding: 18, gap: 16 }}>
-      {rows.map((x) => <View key={x.who} style={{ flexDirection: 'row', gap: 14 }}><IconTile icon={x.icon} dark size={40} /><View style={{ flex: 1, gap: 2 }}><Txt v="caption">{x.who}</Txt><Txt v="body">{x.title}</Txt>{x.text ? <Txt v="caption" tone="ink">{x.text}</Txt> : null}</View></View>)}
+    <Glass style={{ padding: 18, flexDirection: 'row', gap: 14 }}>
+      <IconTile icon={d.byDoctor ? 'stetho' : 'whistle'} dark size={40} />
+      <View style={{ flex: 1, gap: 2 }}><Txt v="caption">{`На сегодня · ${d.by}`}</Txt><Txt v="body">{verdictTitle(d.status, d.byDoctor)}</Txt>{d.comment ? <Txt v="caption" tone="ink">{d.comment}</Txt> : null}</View>
     </Glass>
   );
 }
@@ -86,29 +90,32 @@ export default function Today() {
   const battery = band.battery ?? (sample ? demo.battery : null);
   const m = useMorning();
   const metrics = useMetrics();
-  const well = wellness(m);
+  const mine = useMine();
+  const did = !!m.checkinAt || mine?.today.readiness != null; // чек-ин можно пройти и по ссылке на сайте
+  const ready = readinessOf(m) ?? mine?.now.readiness ?? null; // свой ответ новее ответа сервера
   const week = useWeekly();
   const trained = m.trainings.at(-1);
-  /* Готовность появится с браслетом и сервером. Пока главная цифра — самочувствие по чек-ину: она настоящая. */
+  /* Готовность — ответ на первый вопрос чек-ина. Сигнал и статус считаются по всей истории, как на сайте. */
   const hero = sample ? { title: 'Готовность', value: demo.readiness, chip: demo.readinessNote, text: demo.plan }
-    : { title: 'Самочувствие', value: well, chip: well == null ? 'нужен чек-ин' : wellnessNote(well), text: well == null ? 'Шесть коротких вопросов — и посчитаем' : 'По вашему чек-ину. Решение о тренировке — за тренером и врачом' };
+    : { title: 'Готовность', value: ready, chip: ready == null ? 'нужен чек-ин' : mine?.now.readiness === ready ? STATUS[mine.now.status] : 'по чек-ину',
+      text: ready == null ? 'Минута на вопросы — и посчитаем' : (mine?.now.readiness === ready && mine.now.signal) || 'По вашему ответу. Решение о тренировке — за тренером и врачом' };
   return (
     <Screen padBottom={120} style={{ gap: 20 }}>
       <View style={st.head}>
         <View style={{ flex: 1, gap: 2 }}>
           <Txt v="caption">{todayLabel()}</Txt>
-          <Txt v="h2" lines={1}>{greeting()}{name ? `, ${name.split(' ')[0]}` : ''}</Txt>
+          <Txt v="h2" lines={1}>{greeting()}{name ? `, ${firstName(name)}` : ''}</Txt>
         </View>
         <Pressable accessibilityRole="button" accessibilityLabel={battery == null ? 'Браслет не подключён' : `Браслет, заряд ${battery}%`} onPress={() => router.push('/band')}>
           <Glass radius={22} style={st.batt}>
             <Icon name="band" size={16} />
-            <Txt v="caption" tone="ink">{battery == null ? 'нет связи' : `${battery}%`}</Txt>
+            <Txt v="caption" tone="ink">{battery == null ? '—' : `${battery}%`}</Txt>
           </Glass>
         </Pressable>
       </View>
 
-      {sample ? <SampleNote /> : <StaffWord />}
-      <Pressable accessibilityRole="button" accessibilityLabel={hero.value == null ? 'Самочувствие: пройдите чек-ин' : `${hero.title} ${hero.value} из 100`} onPress={() => router.push(hero.value == null ? '/checkin/1' : '/readiness')}>
+      {sample ? <SampleNote /> : <><SyncNote /><StaffWord /></>}
+      <Pressable accessibilityRole="button" accessibilityLabel={hero.value == null ? 'Готовность: пройдите чек-ин' : `${hero.title} ${hero.value} из 100`} onPress={() => router.push(hero.value == null ? '/checkin/1' : '/readiness')}>
         <GradientCard metric="readiness" radius={R.hero} style={st.hero}>
           <View style={st.heroTop}>
             <Txt v="body" white style={{ flex: 1 }}>{hero.title}</Txt>
@@ -129,10 +136,10 @@ export default function Today() {
       </View>
 
       <View style={st.pair}>
-        <Pressable style={{ flex: 1 }} accessibilityRole="button" accessibilityLabel={m.checkinAt ? 'Чек-ин, готово' : 'Чек-ин, 1 минута'} onPress={() => router.push('/checkin/1')}>
+        <Pressable style={{ flex: 1 }} accessibilityRole="button" accessibilityLabel={did ? 'Чек-ин, готово' : 'Чек-ин, 1 минута'} onPress={() => router.push('/checkin/1')}>
           <Glass style={st.task}>
-            <View style={st.taskTop}><IconTile icon="clip" dark /><Icon name={m.checkinAt ? 'check' : 'chev'} size={18} /></View>
-            <View style={{ gap: 2 }}><Txt v="body">Чек-ин</Txt><Txt v="caption">{m.checkinAt ? `готово · ${hhmm(m.checkinAt)}` : '1 минута'}</Txt></View>
+            <View style={st.taskTop}><IconTile icon="clip" dark /><Icon name={did ? 'check' : 'chev'} size={18} /></View>
+            <View style={{ gap: 2 }}><Txt v="body">Чек-ин</Txt><Txt v="caption">{m.checkinAt ? `готово · ${hhmm(m.checkinAt)}` : did ? 'готово · с сайта' : '1 минута'}</Txt></View>
           </Glass>
         </Pressable>
         <Pressable style={{ flex: 1 }} accessibilityRole="button" accessibilityLabel={m.ecgAt ? 'ЭКГ и HRV, готово' : 'ЭКГ и HRV, 40 секунд'} onPress={() => router.push('/ecg')}>
@@ -150,9 +157,9 @@ export default function Today() {
 
       <Glass style={{ padding: 8 }}>
         <ActionRow icon="spark" title="После тренировки" sub={trained ? `${trained.type} · ${trained.minutes} мин × ${trained.rpe}` : 'Как прошло и насколько тяжело'} done={!!trained} href="/training" />
-        <ActionRow icon="hand" title="Боль или болезнь" sub={m.health ? [...m.health.zones, ...m.health.symptoms].join(', ') : 'Записать для врача'} done={!!m.health} href="/report" />
+        <ActionRow icon="hand" title="Боль или болезнь" sub={m.health ? [...m.health.zones, ...m.health.symptoms].join(', ') : 'Сообщить врачу'} done={!!m.health} href="/report" />
         <ActionRow icon="brain" title="Моя неделя" sub={week ? 'Готово · для психолога' : 'Шесть вопросов для психолога'} done={!!week} href="/weekly" />
-        <ActionRow icon="team" title="Отправить сводку" sub="Тренеру, врачу или психологу" href="/send" />
+        <ActionRow icon="team" title="Написать в чат" sub="Сводка для тренера, врача или психолога" href="/send" />
         <ActionRow icon="clip" title="Дневник" sub="Прошлые дни и тренировки" href="/diary" last />
       </Glass>
 

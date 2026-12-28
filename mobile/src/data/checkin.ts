@@ -1,5 +1,5 @@
-/* Журнал спортсмена: чек-ины и отметки об ЭКГ по дням. Хранится на телефоне; отправку на сервер
- * добавим вместе с бэкендом. */
+/* Журнал спортсмена: чек-ины, тренировки, жалобы и отметки об ЭКГ по дням. Хранится на телефоне,
+ * на сервер уходит через link.ts. Стресс и настроение сервер обратно не отдаёт, поэтому свои ответы берём отсюда. */
 import { dayKey, lastDates } from './dates';
 import { persisted } from './persisted';
 
@@ -17,7 +17,8 @@ export const QUESTIONS: Question[] = [
   { key: 'stress', short: 'Спокойствие', title: 'Что со стрессом?', options: opt('Полное спокойствие', 'Спокойно', 'Как обычно', 'Напряжение', 'Сильный стресс') },
   { key: 'mood', short: 'Настроение', title: 'Какое настроение?', options: opt('Отличное', 'Хорошее', 'Ровное', 'Плохое', 'Очень плохое') },
 ];
-export const TOTAL_STEPS = QUESTIONS.length + 1; // шестой шаг — боль и болезнь
+/** Готовность, пять тем, вчерашняя тренировка, боль и болезнь. */
+export const TOTAL_STEPS = QUESTIONS.length + 3;
 export const answerText = (q: Question, v?: number) => q.options.find(([x]) => x === v)?.[1] ?? '—';
 
 /* Боль и болезнь. Идея вопросов — из OSTRC-H2: что мешает и насколько вы можете тренироваться. */
@@ -37,14 +38,17 @@ export const RPE_TEXT = ['Отдых', 'Очень легко', 'Легко', '�
 export const loadOf = (t: Training) => t.minutes * t.rpe;
 
 export type Morning = {
+  readiness: number | null; // 0–10, «Насколько вы готовы к нагрузке?»
   answers: Record<string, number>; // 1–5, где 5 — всегда «хорошо»
   sleepHours: number | null;
   health: Health | null; // null — жалоб нет
   trainings: Training[];
+  rested: boolean; // вчера был день отдыха
+  noteSent: boolean; // жалоба ушла на сервер: чтобы её снять, нужно отправить новый текст
   checkinAt: number | null;
   ecgAt: number | null;
 };
-const EMPTY: Morning = { answers: {}, sleepHours: null, health: null, trainings: [], checkinAt: null, ecgAt: null };
+const EMPTY: Morning = { readiness: null, rested: false, noteSent: false, answers: {}, sleepHours: null, health: null, trainings: [], checkinAt: null, ecgAt: null };
 
 export const journalStore = persisted<Record<string, Partial<Morning>>>('journal', {});
 export const dayOf = (j: Record<string, Partial<Morning>>, key: string): Morning => ({ ...EMPTY, ...j[key] });
@@ -74,4 +78,21 @@ export function useLoadWeek() { const j = journalStore.use(); return lastDates(7
 export function weakest(m: Morning): Question | null {
   const q = [...QUESTIONS].sort((a, b) => (m.answers[a.key] ?? 9) - (m.answers[b.key] ?? 9))[0];
   return (m.answers[q.key] ?? 9) <= 2 ? q : null;
+}
+
+/** Готовность 0–100 по сегодняшнему ответу — так же считает сервер. */
+export const readinessOf = (m: Morning) => (m.checkinAt && m.readiness != null ? Math.min(99, Math.max(5, m.readiness * 10)) : null);
+export const COMPLAINT = 'Жалоба: ';
+/** Жалоба одной строкой: на сервере для неё есть комментарий до 300 знаков, его видят врач и психолог. */
+export function healthNote(h: Health | null): string {
+  if (!h) return '';
+  const what = [h.zones.length ? `боль — ${h.zones.join(', ').toLowerCase()}, ${h.pain} из 10` : '', h.symptoms.length ? h.symptoms.join(', ').toLowerCase() : ''].filter(Boolean).join('; ');
+  return `${COMPLAINT}${what}. ${PARTICIPATION.find(([k]) => k === h.part)![1]} тренироваться${h.note ? `. ${h.note}` : ''}`.slice(0, 300);
+}
+/** Комментарий начинается с жалобы, в которой есть опасный симптом. */
+export const isRedNote = (note?: string | null) => !!note?.startsWith(COMPLAINT) && RED_FLAGS.some((x) => note.toLowerCase().includes(x.toLowerCase()));
+/** Тренировка за день одной записью: минуты складываем, тяжесть — средняя по времени. */
+export function dayTraining(list: Training[]): { minutes: number; rpe: number } | null {
+  const minutes = list.reduce((a, t) => a + t.minutes, 0);
+  return minutes ? { minutes: Math.min(600, minutes), rpe: Math.round((list.reduce((a, t) => a + loadOf(t), 0) / minutes) * 10) / 10 } : null;
 }

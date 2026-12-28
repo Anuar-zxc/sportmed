@@ -5,7 +5,8 @@ import { Button, Glass, Icon, Screen, TopBar, Txt } from '@/ui/kit';
 import { ScoreBadge } from '@/ui/people';
 import { usePalette } from '@/ui/theme';
 import { PARTICIPATION, removeTraining, wellness, type Training } from '@/data/checkin';
-import { dayTitle, hours } from '@/data/dates';
+import { dayTitle, hours, lastDates } from '@/data/dates';
+import { submitCheckin } from '@/data/link';
 import { useDiary, type DiaryDay } from '@/data/diary';
 import { spaced } from '@/data/steps';
 
@@ -16,7 +17,7 @@ function Line({ k, v }: { k: string; v: string }) {
 function Day({ d }: { d: DiaryDay }) {
   const P = usePalette(), { m } = d, h = m.health, score = wellness(m);
   const pulse = [d.band?.restingHr && `покоя ${d.band.restingHr}`, d.hr && `замер ${d.hr.value}`].filter(Boolean).join(' · ');
-  const drop = (t: Training) => Dialog.alert('Удалить тренировку?', `${t.type}, ${t.minutes} мин`, [{ text: 'Отмена', style: 'cancel' }, { text: 'Удалить', style: 'destructive', onPress: () => removeTraining(d.key, t.t) }]);
+  const drop = (t: Training) => Dialog.alert('Удалить тренировку?', `${t.type}, ${t.minutes} мин`, [{ text: 'Отмена', style: 'cancel' }, { text: 'Удалить', style: 'destructive', onPress: () => { removeTraining(d.key, t.t); if (d.key === lastDates(2)[0]) submitCheckin(); } }]);
   return (
     <Glass radius={26} style={{ padding: 18, gap: 12 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>

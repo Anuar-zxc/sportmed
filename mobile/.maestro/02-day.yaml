@@ -1,17 +1,24 @@
-# День спортсмена и весь штаб на одном телефоне: чек-ин с болью → тренер, врач, психолог → решения видит спортсмен.
+# День команды: чек-ин с болью → врач видит жалобу и решает → спортсмен видит решение, тренер его не меняет.
+# Перед запуском перезапустите учебный сервер: он помнит прошлый день.
 appId: kz.sportmed.app
 name: day
 ---
 - runFlow: common/login.yaml
 - waitForAnimationToEnd
 - takeScreenshot: a1-today
-- tapOn: "Самочувствие: пройдите чек-ин"
+- tapOn: "Готовность: пройдите чек-ин"
+- extendedWaitUntil: { visible: "Насколько вы готовы.*", timeout: 8000 }
+- waitForAnimationToEnd
+- takeScreenshot: a2-ready
+- tapOn: "6"
 - extendedWaitUntil: { visible: "Как вы спали.*", timeout: 8000 }
 - waitForAnimationToEnd
-- tapOn: "часов сна: меньше"
-- tapOn: "часов сна: меньше"
-- takeScreenshot: a2-sleep
 - tapOn: "Хорошо"
+- assertVisible: { text: "Укажите часы сна", enabled: false } # часы сами не подставляем
+- tapOn: "часов сна.*меньше"
+- tapOn: "часов сна.*меньше"
+- takeScreenshot: a3-sleep
+- tapOn: "Далее"
 - extendedWaitUntil: { visible: "Сколько сил.*", timeout: 8000 }
 - waitForAnimationToEnd
 - tapOn: "Бодро"
@@ -24,123 +31,73 @@ name: day
 - extendedWaitUntil: { visible: "Какое настроение.*", timeout: 8000 }
 - waitForAnimationToEnd
 - tapOn: "Хорошее"
+- extendedWaitUntil: { visible: "Вчера была.*", timeout: 8000 }
+- waitForAnimationToEnd
+- takeScreenshot: a4-yesterday
+- tapOn: "Нет, день отдыха"
 - extendedWaitUntil: { visible: "Что-то болит.*", timeout: 8000 }
 - waitForAnimationToEnd
 - tapOn: "Боль или травма"
 - tapOn: "Колено"
 - scrollUntilVisible: { element: "Насколько сильно.*", direction: DOWN, centerElement: true }
 - tapOn: "4"
-- takeScreenshot: a3-pain
 - scrollUntilVisible: { element: "Могу частично", direction: DOWN, centerElement: true }
 - tapOn: "Могу частично"
-- takeScreenshot: a4-part
 - tapOn: "Сохранить"
-- extendedWaitUntil: { visible: "Чек-ин сохранён", timeout: 8000 }
+- extendedWaitUntil: { visible: "Чек-ин отправлен", timeout: 10000 }
 - waitForAnimationToEnd
-- assertVisible: "Отправить врачу"
+- takeScreenshot: a5-done
 - tapOn: "На главную"
-- extendedWaitUntil: { visible: "1 из 2", timeout: 8000 }
+- extendedWaitUntil: { visible: "Готовность 60 из 100", timeout: 8000 }
+- evalScript: "${output.d = json(http.get('http://127.0.0.1:9996/_dump').body).records.a1; output.k = Object.keys(output.d).sort()}"
+- assertTrue: "${output.d[output.k[1]].readiness === 6 && output.d[output.k[1]].sleep_hours === 7.5 && output.d[output.k[1]].stress === 2 && output.d[output.k[0]].srpe === 0}"
+- openLink: sportmed://metrics
+- extendedWaitUntil: { visible: "Пульс покоя.*", timeout: 8000 }
 - waitForAnimationToEnd
-- assertVisible: "Самочувствие 65 из 100" # 4,4,4,2,4
-- scrollUntilVisible: { element: "После тренировки.*", direction: DOWN, centerElement: true }
-- takeScreenshot: a5-today-down
-- tapOn: "После тренировки.*"
-- extendedWaitUntil: { visible: "Как прошло.*", timeout: 8000 }
+- takeScreenshot: a6-metrics
+- openLink: sportmed://readiness
+- extendedWaitUntil: { visible: "Почему так", timeout: 8000 }
 - waitForAnimationToEnd
-- tapOn: "7"
-- assertVisible: "Нагрузка 630 .*"
-- takeScreenshot: a6-training
-- tapOn: "Сохранить"
-- waitForAnimationToEnd
-- openLink: sportmed://weekly
-- extendedWaitUntil: { visible: "Тревожились.*", timeout: 8000 }
-- waitForAnimationToEnd
-- takeScreenshot: a7-weekly
-- repeat:
-    times: 6
-    commands:
-      - tapOn: "Иногда"
-      - waitForAnimationToEnd
-- extendedWaitUntil: { visible: "Если тяжело прямо сейчас", timeout: 8000 }
-- tapOn: { point: "82%,37%" }
-- takeScreenshot: a8-talk
-- tapOn: "Готово"
-- waitForAnimationToEnd
-# сводка: каждому только своё
-- extendedWaitUntil: { visible: "Кому отправить.*", timeout: 8000 }
-- waitForAnimationToEnd
-- assertVisible: ".*Хочу поговорить.*"
-- assertNotVisible: ".*колено.*"
-- takeScreenshot: s1-psy
-- tapOn: "Врачу"
-- waitForAnimationToEnd
-- assertVisible: ".*колено, 4 из 10.*"
-- assertNotVisible: ".*Хочу поговорить.*"
-- takeScreenshot: s2-doctor
-- tapOn: "Тренеру"
-- waitForAnimationToEnd
-- assertVisible: ".*могу частично.*"
-- assertNotVisible: ".*колено.*"
-- takeScreenshot: s3-coach
-- openLink: sportmed://diary
-- extendedWaitUntil: { visible: "Добавить тренировку", timeout: 8000 }
-- waitForAnimationToEnd
-- takeScreenshot: s4-diary
-- openLink: sportmed://measure/hr
-- extendedWaitUntil: { visible: "Нет браслета", timeout: 8000 }
+- takeScreenshot: a7-why
 - openLink: sportmed://ecg/measure
 - extendedWaitUntil: { visible: "Подключите браслет, чтобы снять ЭКГ", timeout: 8000 }
-- assertNotVisible: ".*уд/мин.*"
-# тренер: видит ограничение, но не место боли
+# врач: видит жалобу и решает
 - runFlow: { file: common/logout.yaml, env: { TAB: profile } }
-- runFlow: { file: common/staff.yaml, env: { ROLE: Тренер, CODE: TRN001 } }
-- takeScreenshot: c1-team
-- assertVisible: "Aidar Serikov. Тренироваться: могу частично"
-- openLink: sportmed://athlete/me
-- extendedWaitUntil: { visible: "Принять решение", timeout: 8000 }
-- waitForAnimationToEnd
-- assertNotVisible: ".*[Кк]олено.*"
-- assertNotVisible: ".*ЭКГ.*"
-- takeScreenshot: c2-athlete
-- tapOn: "Принять решение"
-- extendedWaitUntil: { visible: "Что делаем.*", timeout: 8000 }
-- waitForAnimationToEnd
-- tapOn: "Снизить нагрузку"
-- tapOn: "Сохранить"
-- extendedWaitUntil: { visible: "Изменить решение", timeout: 8000 }
-# врач: видит боль, ставит запрет
-- runFlow: { file: common/logout.yaml, env: { TAB: me } }
-- runFlow: { file: common/staff.yaml, env: { ROLE: Врач, CODE: DOC001 } }
+- runFlow: { file: common/staff.yaml, env: { CODE: STF222 } }
 - takeScreenshot: d1-team
-- openLink: sportmed://athlete/me
-- extendedWaitUntil: { visible: "Поставить допуск", timeout: 8000 }
+- openLink: sportmed://athlete/a1
+- extendedWaitUntil: { visible: "Спортсмен написал", timeout: 8000 }
 - waitForAnimationToEnd
-- assertVisible: "Боль: колено · 4 из 10"
-- assertNotVisible: ".*Просит о разговоре.*"
+- assertVisible: "Жалоба: боль — колено, 4 из 10.*"
 - takeScreenshot: d2-athlete
-- tapOn: "Поставить допуск"
+- tapOn: "Решение на сегодня"
 - extendedWaitUntil: { visible: "Допускаете.*", timeout: 8000 }
 - waitForAnimationToEnd
-- tapOn: "Не допущен"
-- takeScreenshot: d3-clearance
+- tapOn: "Отдых"
 - tapOn: "Сохранить"
-- extendedWaitUntil: { visible: "Изменить допуск", timeout: 8000 }
-# психолог: видит просьбу и настроение, но не боль
+- extendedWaitUntil: { visible: "Изменить решение", timeout: 8000 }
+- openLink: sportmed://athlete/a3
+- extendedWaitUntil: { visible: "Отметка ритма.*", timeout: 8000 }
+- takeScreenshot: d3-ecg
+- openLink: sportmed://alerts
+- waitForAnimationToEnd
+- takeScreenshot: d4-alerts
+# тренер: жалобы не видит, решение врача не меняет
 - runFlow: { file: common/logout.yaml, env: { TAB: me } }
-- runFlow: { file: common/staff.yaml, env: { ROLE: Психолог, CODE: PSY001 } }
-- takeScreenshot: p1-team
-- openLink: sportmed://athlete/me
-- extendedWaitUntil: { visible: "Отметить: связались", timeout: 8000 }
+- runFlow: { file: common/staff.yaml, env: { CODE: CCH222 } }
+- openLink: sportmed://athlete/a1
+- extendedWaitUntil: { visible: "Решение на сегодня принял врач.*", timeout: 8000 }
 - waitForAnimationToEnd
 - assertNotVisible: ".*[Кк]олено.*"
-- takeScreenshot: p2-athlete
-- tapOn: "Отметить: связались"
-- extendedWaitUntil: { visible: "Вы связались.*", timeout: 8000 }
-# тренер не может допустить вопреки врачу
+- takeScreenshot: c1-athlete
+# спортсмен видит решение
 - runFlow: { file: common/logout.yaml, env: { TAB: me } }
-- runFlow: { file: common/staff-again.yaml, env: { ROLE: Тренер, CODE: TRN001 } }
-- openLink: sportmed://decision/me
-- extendedWaitUntil: { visible: "Врач: не допущен", timeout: 8000 }
-- waitForAnimationToEnd
-- assertVisible: { text: "Допущен", enabled: false }
-- takeScreenshot: c3-ban
+- runFlow: common/login.yaml
+- extendedWaitUntil: { visible: "Отдых", timeout: 8000 }
+- takeScreenshot: a8-decision
+# телефон отключили в кабинете
+- evalScript: "${http.get('http://127.0.0.1:9996/_kick?id=a1')}"
+- stopApp
+- launchApp
+- extendedWaitUntil: { visible: "Телефон отключили.*", timeout: 60000 }
+- takeScreenshot: a9-kicked

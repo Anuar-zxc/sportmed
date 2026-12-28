@@ -3,7 +3,7 @@ appId: kz.sportmed.app
 name: profile
 ---
 - runFlow: common/login.yaml
-- extendedWaitUntil: { visible: "0 из 2", timeout: 8000 }
+- extendedWaitUntil: { visible: ". из 2", timeout: 8000 }
 - openLink: sportmed://profile
 - extendedWaitUntil: { visible: "Согласия.*", timeout: 8000 }
 - waitForAnimationToEnd
@@ -16,19 +16,25 @@ name: profile
       - tapOn: "Разрешить"
 - extendedWaitUntil: { visible: "Напоминать о чек-ине, 07:00", timeout: 8000 }
 - tapOn: "Напоминать о чек-ине.*"
-- tapOn: "Изменить имя"
-- extendedWaitUntil: { visible: "Сохранить", timeout: 8000 }
-- waitForAnimationToEnd
-- tapOn: { text: "Имя и фамилия", index: 1 }
-- inputText: "ov"
-- tapOn: "Сохранить"
-- extendedWaitUntil: { visible: "Согласия.*", timeout: 8000 }
-- waitForAnimationToEnd
 - tapOn: "Согласия.*"
 - extendedWaitUntil: { visible: "Готово", timeout: 8000 }
 - waitForAnimationToEnd
 - takeScreenshot: e1-consents
-- tapOn: "Готово"
+- tapOn: { text: "Данные о здоровье", index: 1 } # отзыв и возврат согласия
+- tapOn: "Сохранить"
+- extendedWaitUntil: { visible: "Отозвать", timeout: 8000 }
+- tapOn: "Отозвать"
+- extendedWaitUntil: { visible: "Согласия, не даны|Согласия.*не даны.*", timeout: 8000 }
+- openLink: sportmed://today
+- extendedWaitUntil: { visible: "Данные не отправляются.*", timeout: 8000 }
+- takeScreenshot: e1b-withdrawn
+- tapOn: "Данные не отправляются.*"
+- extendedWaitUntil: { visible: "Готово", timeout: 8000 }
+- waitForAnimationToEnd
+- tapOn: { text: "Данные о здоровье", index: 1 }
+- tapOn: "Сохранить"
+- waitForAnimationToEnd
+- openLink: sportmed://profile
 - extendedWaitUntil: { visible: "Тема.*", timeout: 8000 }
 - waitForAnimationToEnd
 - scrollUntilVisible: { element: "Тема.*", direction: DOWN, centerElement: true }
@@ -36,12 +42,12 @@ name: profile
 - tapOn: "Тёмная"
 - waitForAnimationToEnd
 - takeScreenshot: e2-dark
-- scrollUntilVisible: { element: "Скачать мои данные.*", direction: UP, centerElement: true }
-- tapOn: "Скачать мои данные.*"
+- scrollUntilVisible: { element: "Скачать записи с телефона.*", direction: UP, centerElement: true }
+- tapOn: "Скачать записи с телефона.*"
 - extendedWaitUntil: { visible: ".*(Скопировать|Copy).*", timeout: 10000 }
 - takeScreenshot: e3-share
 - launchApp
-- extendedWaitUntil: { visible: "0 из 2", timeout: 60000 }
+- extendedWaitUntil: { visible: ". из 2", timeout: 60000 }
 - openLink: sportmed://profile
 - extendedWaitUntil: { visible: "Язык.*", timeout: 8000 }
 - waitForAnimationToEnd
@@ -53,9 +59,9 @@ name: profile
 - extendedWaitUntil: { visible: "Далее", timeout: 8000 }
 - stopApp
 - launchApp
-- extendedWaitUntil: { visible: "Далее", timeout: 60000 } # данных нет — снова онбординг
+- extendedWaitUntil: { visible: "Далее", timeout: 60000 } # данных нет — снова вступление
 - runFlow: common/login.yaml
-- extendedWaitUntil: { visible: "0 из 2", timeout: 8000 }
+- extendedWaitUntil: { visible: ". из 2", timeout: 8000 }
 - openLink: sportmed://profile
 - extendedWaitUntil: { visible: "Язык.*", timeout: 8000 }
 - waitForAnimationToEnd

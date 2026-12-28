@@ -11,10 +11,12 @@ name: diary
 - waitForAnimationToEnd
 - tapOn: "Вчера"
 - tapOn: "Силовая"
+- assertVisible: { text: "Сохранить", enabled: false } # минуты сами не подставляем
+- tapOn: "минут.*больше"
 - tapOn: "5"
 - takeScreenshot: v1-yesterday
 - tapOn: "Сохранить"
-- extendedWaitUntil: { visible: "90 мин × 5 = 450", timeout: 8000 }
+- extendedWaitUntil: { visible: "60 мин × 5 = 300", timeout: 8000 }
 - waitForAnimationToEnd
 - assertVisible: "Вчера"
 - assertNotVisible: "Сегодня"

@@ -6,12 +6,13 @@ import * as SystemUI from 'expo-system-ui';
 import { useFonts } from 'expo-font';
 import { Unbounded_300Light, Unbounded_400Regular } from '@expo-google-fonts/unbounded';
 import { Inter_400Regular, Inter_500Medium, Inter_600SemiBold } from '@expo-google-fonts/inter';
-import { useAutoBand } from '@/band/auto';
+import { myBand, useAutoBand } from '@/band/auto';
 import { useBandLogging } from '@/data/bandLog';
 import { usePhoneSteps } from '@/data/steps';
 import { LockGate } from '@/ui/LockGate';
 import { accountStore, useSignedIn } from '@/data/auth';
-import { isStaff, namesStore, useSession } from '@/data/session';
+import { useConnected, useSync } from '@/data/link';
+import { isStaff, useSession } from '@/data/session';
 import { settingsStore } from '@/data/settings';
 import { ThemeProvider, usePalette, type ThemePref } from '@/ui/theme';
 
@@ -29,16 +30,16 @@ function Root() {
   const P = usePalette();
   const s = useSession();
   const staff = isStaff(s.role);
-  const inside = useSignedIn() && s.onboarded; // вошли и прошли знакомство
+  const signedIn = useSignedIn(), connected = useConnected();
+  const inside = signedIn && connected && s.onboarded; // вошли и прошли знакомство
   useBandLogging();
   usePhoneSteps();
+  useSync();
   useAutoBand(inside && !staff);
   const bar = P.scheme === 'dark' ? 'light' : 'dark';
   useEffect(() => { if (Platform.OS !== 'web') SystemUI.setBackgroundColorAsync(P.bg).catch(() => undefined); }, [P.bg]);
   const [ready, setReady] = useState(false);
-  useEffect(() => { Promise.all([settingsStore.ready, namesStore.ready, accountStore.ready]).then(() => setReady(true)); }, []);
-  /* Вошли в прошлой версии приложения: имя ещё не запомнено для этой роли. */
-  useEffect(() => { if (ready && s.onboarded && s.name && !namesStore.get()[s.role]) namesStore.set({ ...namesStore.get(), [s.role]: s.name }); }, [ready, s.onboarded, s.name, s.role]);
+  useEffect(() => { Promise.all([settingsStore.ready, accountStore.ready, myBand.ready]).then(() => setReady(true)); }, []);
   /* Роль и защита входа ещё не прочитаны — не знаем, что можно показывать. */
   if (!s.loaded || !ready) return null;
   return (

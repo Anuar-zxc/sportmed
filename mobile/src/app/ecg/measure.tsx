@@ -6,7 +6,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { Band, PREVIEW, useBand } from '@/band';
 import { saveEcg } from '@/data/bandLog';
 import { updateMorning } from '@/data/checkin';
-import type { EcgSummary } from '@/band/types';
+import type { RawEcg } from '@/band/types';
 import { Button, Glass, Icon, Screen, Spacer, TopBar, Txt } from '@/ui/kit';
 import { Glow, ProgressRing } from '@/ui/visuals';
 import { usePalette } from '@/ui/theme';
@@ -39,7 +39,7 @@ export default function EcgMeasure() {
     if (params.state || frozen != null) return;
     if (live && !band.measuring && started.current) {
       const r = band.results[0];
-      if (r && r.kind === 'ecg' && r.t >= started.current) { saveEcg(r as EcgSummary); router.replace('/ecg/result'); }
+      if (r && r.kind === 'ecg' && r.t >= started.current) { saveEcg(r as RawEcg); router.replace('/ecg/result'); }
     }
     if (PREVIEW && !live && demoPct >= 1) { updateMorning({ ecgAt: Date.now() }); router.replace('/ecg/result?sample=1'); }
   }, [band.measuring, band.results, live, demoPct, params.state, frozen]);

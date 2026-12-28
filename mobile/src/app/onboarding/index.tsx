@@ -6,6 +6,10 @@ import { Button, Chip, GradientCard, Screen, Spacer, Title, Txt } from '@/ui/kit
 import { Dots, Glow, PhotoHeader } from '@/ui/visuals';
 import { R } from '@/ui/tokens';
 import { demo } from '@/data/demo';
+import { authReady } from '@/data/auth';
+
+/* Вход по телефону, почте и Google ждёт поддержки на сервере команды; пока входят по коду. */
+const ENTER = authReady ? '/auth' as const : '/onboarding/code' as const;
 
 const SLIDES = [
   { title: 'Восстановление\nпод контролем', sub: 'Браслет круглосуточно следит за пульсом, сном и HRV', photo: require('../../../assets/photos/intro-run.jpg') },
@@ -20,8 +24,8 @@ export default function Intro() {
   return (
     <View style={{ flex: 1 }}>
       <Screen scroll={false} footer={<View style={{ gap: 6 }}>
-        <Button title={last ? 'Начать' : 'Далее'} onPress={() => (last ? router.push('/auth') : setI(i + 1))} />
-        <Pressable accessibilityRole="button" disabled={last} onPress={() => router.push('/auth')} style={{ height: 40, alignItems: 'center', justifyContent: 'center', opacity: last ? 0 : 1 }}><Txt v="small">Сразу ко входу</Txt></Pressable>
+        <Button title={last ? 'Начать' : 'Далее'} onPress={() => (last ? router.push(ENTER) : setI(i + 1))} />
+        <Pressable accessibilityRole="button" disabled={last} onPress={() => router.push(ENTER)} style={{ height: 40, alignItems: 'center', justifyContent: 'center', opacity: last ? 0 : 1 }}><Txt v="small">Сразу ко входу</Txt></Pressable>
       </View>}>
         {slide.photo ? <PhotoHeader source={slide.photo} /> : (
           <>

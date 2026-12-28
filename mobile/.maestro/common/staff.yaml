@@ -1,27 +1,26 @@
-# Вход штаба: роль ${ROLE} → код подставлен → имя → правила → команда. Четыре нажатия и имя.
+# Вход штаба: код ${CODE} → имя → правила → команда. Записи другого человека на телефоне — стираем.
 appId: kz.sportmed.app
 ---
 - extendedWaitUntil: { visible: "Сразу ко входу", timeout: 60000 }
 - waitForAnimationToEnd
 - tapOn: "Сразу ко входу"
-- extendedWaitUntil: { visible: "Продолжить без аккаунта", timeout: 8000 }
+- extendedWaitUntil: { visible: "Код для входа", timeout: 8000 }
 - waitForAnimationToEnd
-- tapOn: "Продолжить без аккаунта"
-- extendedWaitUntil: { visible: "Кто вы.*", timeout: 8000 }
+- tapOn: { point: "12%,36%" }
 - waitForAnimationToEnd
-- tapOn: "${ROLE}"
-- extendedWaitUntil: { visible: "Продолжить", timeout: 8000 }
+- inputText: "${CODE}"
 - waitForAnimationToEnd
 - tapOn: "Продолжить"
+- extendedWaitUntil: { visible: "Стереть и войти|Это я", timeout: 10000 }
+- runFlow:
+    when: { visible: "Стереть и войти" }
+    commands: [{ takeScreenshot: "other-${CODE}" }, { tapOn: "Стереть и войти" }]
 - extendedWaitUntil: { visible: "Это я", timeout: 8000 }
-- waitForAnimationToEnd
-- tapOn: { text: "Имя и фамилия", index: 1 }
-- inputText: "Dana Omarova"
 - waitForAnimationToEnd
 - tapOn: "Это я"
 - extendedWaitUntil: { visible: "Принимаю и вхожу", timeout: 8000 }
 - waitForAnimationToEnd
 - takeScreenshot: rules-${CODE}
 - tapOn: "Принимаю и вхожу"
-- extendedWaitUntil: { visible: "Команда ${CODE}", timeout: 8000 }
+- extendedWaitUntil: { visible: "в порядке", timeout: 10000 }
 - waitForAnimationToEnd

@@ -1,12 +1,11 @@
-/* Сводка для штаба текстом. Пока нет сервера, спортсмен сам отправляет её в личный чат.
- * Каждому — только то, что ему положено видеть (как в flagsFor и на экране «Кто видит данные»). */
+/* Сводка текстом, которую спортсмен сам отправляет в личный чат: когда нужно быстро или когда этого нет на
+ * сервере (недельный опрос). Каждому — только то, что ему положено видеть (экран «Кто видит данные»). */
 import { bandLog } from './bandLog';
 import { PARTICIPATION, QUESTIONS, answerText, dayOf, journalStore, loadOf, wellness, wellnessNote } from './checkin';
 import { dayKey, dayTitle, hhmm, hours, lastDates, todayLabel } from './dates';
-import type { Role } from './session';
 import { WEEKLY, WEEKLY_OPTIONS, weeklyStore, weekKey } from './weekly';
 
-export type Staff = Exclude<Role, 'athlete'>;
+export type Staff = 'coach' | 'doctor' | 'psychologist';
 export const STAFF_TO: Record<Staff, string> = { coach: 'Тренеру', doctor: 'Врачу', psychologist: 'Психологу' };
 
 export function useSummary(to: Staff, name: string): string {

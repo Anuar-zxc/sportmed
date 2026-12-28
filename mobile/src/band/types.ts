@@ -8,10 +8,13 @@ export interface EcgSummary {
 }
 export interface MeasureSummary { kind: MeasureKind; t: number; value: number; min?: number; max?: number; unit: string; title: string; rmssd?: number; sdnn?: number }
 
+/** Так ЭКГ отдаёт band.js: интервалы и отметки ритма лежат внутри ecg. В журнал кладём разложенным (flatEcg). */
+export interface RawEcg { kind: 'ecg'; t: number; value: number; rmssd?: number; sdnn?: number; ecg?: Omit<EcgSummary, 'kind' | 't' | 'value'> }
+
 /** Итоги одного дня из истории браслета (summarizeDay в band.js). */
 export interface BandDay {
   date: string;
-  summary: { steps: number; restingHr: number | null; nightHr: number | null; nightSpo2: number | null; nightTemp: number | null; nightHrvIndex: number | null; wornHours: number | null };
+  summary: { steps: number; restingHr: number | null; nightHr: number | null; nightSpo2: number | null; nightSpo2Min?: number | null; nightTemp: number | null; nightHrvIndex: number | null; wornHours: number | null };
 }
 
 export interface BandState {
@@ -23,10 +26,10 @@ export interface BandState {
   live: number | null;
   samples: number[];
   hint: string;
-  results: (MeasureSummary | EcgSummary)[];
+  results: (MeasureSummary | RawEcg)[];
   error: string;
   settings: { autoHr?: string; autoBp?: string; autoHrv?: string; autoTemp?: string } | null;
-  history: { status: 'reading' | 'done' | 'error'; day?: number; total?: number; days?: BandDay[]; error?: string } | null;
+  history: { status: 'reading' | 'done' | 'error'; at?: number; day?: number; total?: number; days?: BandDay[]; error?: string } | null;
 }
 
 export interface ASPBandApi {

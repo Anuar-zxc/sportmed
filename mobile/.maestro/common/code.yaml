@@ -1,0 +1,17 @@
+# Со вступления — к экрану кода и ввод ${CODE}.
+appId: kz.sportmed.app
+---
+- waitForAnimationToEnd
+- runFlow:
+    when: { visible: "Сразу ко входу" }
+    commands: [{ tapOn: "Сразу ко входу" }]
+- extendedWaitUntil: { visible: "Код для входа", timeout: 8000 }
+- waitForAnimationToEnd
+- assertVisible: { text: "Продолжить", enabled: false }
+- tapOn: { point: "12%,${Y || 36}%" } # ячейки кода
+- waitForAnimationToEnd
+- inputText: "${CODE}"
+- waitForAnimationToEnd
+- tapOn: "Продолжить"
+- extendedWaitUntil: { visible: "Это я", timeout: 10000 }
+- waitForAnimationToEnd

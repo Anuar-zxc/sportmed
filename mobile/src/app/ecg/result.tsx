@@ -3,6 +3,8 @@
 import { View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { bandLog } from '@/data/bandLog';
+import { rhythmText } from '@/data/ecg';
+import { consentsOf, useLink } from '@/data/link';
 import { Button, Chip, Glass, GradientCard, Icon, Screen, Spacer, TopBar, Txt } from '@/ui/kit';
 import { usePalette } from '@/ui/theme';
 import { ON_GRADIENT, R } from '@/ui/tokens';
@@ -12,6 +14,7 @@ import { hhmm } from '@/data/dates';
 export default function EcgResult() {
   const P = usePalette();
   const log = bandLog.use();
+  const { me } = useLink(), c = consentsOf(me);
   const sample = useLocalSearchParams<{ sample?: string }>().sample === '1';
   const r = sample ? undefined : log.ecg.at(0);
   if (!r && !sample) {
@@ -28,8 +31,8 @@ export default function EcgResult() {
       </Screen>
     );
   }
-  const v = r ? { time: hhmm(r.t), rmssd: r.rmssd, bpm: r.bpm ?? r.value, sdnn: r.sdnn, qt: r.qt, qrs: r.qrs, flagged: !!r.assessment?.rhythm?.length }
-    : { ...demo.ecg, flagged: true };
+  const v = r ? { time: hhmm(r.t), rmssd: r.rmssd, bpm: r.bpm ?? r.value, sdnn: r.sdnn, qt: r.qt, qrs: r.qrs, rhythm: rhythmText(r.assessment) }
+    : { ...demo.ecg, rhythm: 'степень лёгкая' };
   const count = sample ? 3 : Math.min(7, log.ecg.length);
   return (
     <Screen footer={<Button title="Готово" onPress={() => (sample && router.canGoBack() ? router.back() : router.replace('/'))} />} gap={16}>
@@ -59,12 +62,13 @@ export default function EcgResult() {
       <Glass radius={R.card} style={{ paddingHorizontal: 18, height: 50, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
         <Icon name="lock" size={16} />
         <Txt v="body" style={{ flex: 1 }}>Для врача</Txt>
-        <Txt v="caption">QT {v.qt ?? '—'} · QRS {v.qrs ?? '—'}</Txt>
+        <Txt v="caption">QT {v.qt || '—'} · QRS {v.qrs || '—'}</Txt>
       </Glass>
-      {v.flagged ? (
+      {sample ? null : <Txt v="caption">{!log.dirty ? 'Результат отправлен врачу и тренеру' : c.personal && c.health ? 'Отправим врачу и тренеру, как только будет связь' : 'Результат только на этом телефоне: сбор данных не разрешён'}</Txt>}
+      {v.rhythm ? (
         <Glass radius={24} style={{ padding: 18, gap: 8, borderColor: P.ink, borderWidth: 1.5 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><Icon name="warn" size={18} /><Txt v="body">Это не диагноз</Txt></View>
-          <Txt v="text" tone="ink">Браслет отметил возможное отклонение ритма, степень лёгкая. Покажите результат врачу команды.</Txt>
+          <Txt v="text" tone="ink">{`Браслет отметил возможное отклонение ритма, ${v.rhythm}. Данные могут быть неточными. Покажите результат врачу команды.`}</Txt>
         </Glass>
       ) : null}
       <View style={{ flexDirection: 'row', gap: 8 }}>

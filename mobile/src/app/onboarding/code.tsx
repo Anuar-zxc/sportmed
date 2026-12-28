@@ -1,49 +1,42 @@
-/* A4: код — 6 символов. Из приглашения приходит в ссылке: sportmed://onboarding/code?code=… */
+/* A4: код для входа — 6 символов, один телефон. Роль, команду и имя сообщает сервер.
+ * Из приглашения приходит в ссылке: sportmed://onboarding/code?code=… */
 import { useRef, useState } from 'react';
 import { Keyboard, Platform, Pressable, StyleSheet, TextInput, View, type TextInputInstance } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
-import { Button, Screen, Spacer, StepHeader, Title, Txt, glass } from '@/ui/kit';
+import { Button, Glass, Screen, Spacer, StepHeader, Title, Txt, glass } from '@/ui/kit';
+import { FormError } from '@/ui/form';
 import { usePalette } from '@/ui/theme';
-import { DEMO_CODE, TEAM_CODES, isStaff, namesStore, updateSession, type Role } from '@/data/session';
+import { connect, useLink } from '@/data/link';
 
 /* Русские буквы, неотличимые от латинских, исправляем сами: на телефоне часто включена русская раскладка. */
-const LOOKALIKE: Record<string, string> = { А: 'A', В: 'B', Е: 'E', К: 'K', М: 'M', Н: 'H', О: 'O', Р: 'P', С: 'C', Т: 'T', У: 'Y', Х: 'X' };
-
-const WHO: Record<Role, [string, string]> = {
-  athlete: ['Код команды', 'Его выдаёт врач или тренер'], coach: ['Код тренера', 'Его выдаёт руководитель команды'],
-  doctor: ['Код врача', 'Его выдаёт руководитель команды'], psychologist: ['Код психолога', 'Его выдаёт руководитель команды'],
-};
+const LOOKALIKE: Record<string, string> = { А: 'A', В: 'B', Е: 'E', К: 'K', М: 'M', Н: 'H', Р: 'P', С: 'C', Т: 'T', У: 'Y', Х: 'X' };
 
 export default function Code() {
-  const q = useLocalSearchParams<{ role?: Role; code?: string }>();
-  const want: Role = q.role && q.role in WHO ? q.role : 'athlete';
+  const q = useLocalSearchParams<{ code?: string }>();
   const P = usePalette();
+  const { notice } = useLink();
   const input = useRef<TextInputInstance>(null);
-  const [code, setCode] = useState(() => (q.code ?? DEMO_CODE[want]).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6));
+  const [code, setCode] = useState(() => (q.code ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6));
   const [err, setErr] = useState('');
-  const [touched, setTouched] = useState(false);
+  const [busy, setBusy] = useState(false);
   const change = (t: string) => {
-    const latin = t.toUpperCase().replace(/[АВЕКМНОРСТУХ]/g, (c) => LOOKALIKE[c]);
-    setErr(/[А-ЯЁ]/.test(latin) ? 'Код — латинские буквы и цифры. Переключите клавиатуру' : '');
+    const latin = t.toUpperCase().replace(/[АВЕКМНРСТУХ]/g, (c) => LOOKALIKE[c]);
+    setErr(/[А-ЯЁ]/.test(latin) ? 'В коде латинские буквы и цифры. Переключите клавиатуру' : '');
     setCode(latin.replace(/[^A-Z0-9]/g, '').slice(0, 6));
   };
-  /* Демо-код подставлен заранее; при первом нажатии освобождаем поле для своего. */
-  const focus = () => { if (!touched) { setTouched(true); setCode(''); } };
   const chars = code.padEnd(6, ' ').slice(0, 6).split('');
   const submit = () => {
-    const role = TEAM_CODES[code];
-    if (!role) { setErr('Такой код не найден. Проверьте его у врача или тренера.'); return; }
     Keyboard.dismiss(); // иначе кнопка следующего экрана съезжает вниз вместе с клавиатурой
-    updateSession({ teamCode: code, role, name: namesStore.get()[role] ?? '' });
-    router.push('/onboarding/team');
+    setErr(''); setBusy(true);
+    connect(code).then((e) => { if (e === '') router.push('/onboarding/team'); else if (e) setErr(e); setCode(e ? code : ''); }).finally(() => setBusy(false));
   };
   return (
-    <Screen footer={<><Txt v="caption" style={{ textAlign: 'center' }}>{err || 'Пока нет сервера, подставлен демо-код — просто продолжайте'}</Txt><Button title="Продолжить" disabled={code.length < 6} onPress={submit} /></>}>
-      <StepHeader step={1} total={isStaff(want) ? 3 : 5} />
-      <Spacer h={32} />
-      <Title title={WHO[want][0]} sub={WHO[want][1]} />
-      <Spacer h={8} />
-      <Pressable accessibilityLabel="Код команды" onPress={() => input.current?.focus()} style={st.row}>
+    <Screen footer={<><FormError text={err} /><Button title={busy ? 'Проверяем…' : 'Продолжить'} disabled={code.length < 6 || busy} onPress={submit} /></>}>
+      <StepHeader step={1} total={5} />
+      <Spacer h={notice ? 8 : 24} />
+      {notice ? <Glass radius={22} style={{ padding: 16 }}><Txt v="text" tone="ink">{notice}</Txt></Glass> : null}
+      <Title title="Код для входа" sub="Он подключает один телефон" />
+      <Pressable accessibilityLabel="Код для входа" onPress={() => input.current?.focus()} style={st.row}>
         {chars.map((c, i) => (
           <View key={i} style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
             {i === 3 ? <View style={[st.dash, { backgroundColor: P.inkSoft }]} /> : null}
@@ -53,9 +46,14 @@ export default function Code() {
           </View>
         ))}
       </Pressable>
-      <TextInput ref={input} value={code} onChangeText={change} onFocus={focus}
+      <TextInput ref={input} value={code} onChangeText={change} editable={!busy}
         keyboardType={Platform.OS === 'ios' ? 'ascii-capable' : 'default'}
-        autoCapitalize="characters" autoCorrect={false} style={st.hidden} accessibilityLabel="Введите код команды" />
+        autoCapitalize="characters" autoCorrect={false} style={st.hidden} accessibilityLabel="Введите код для входа" />
+      <Glass radius={24} style={{ padding: 18, gap: 12 }}>
+        <View style={{ gap: 2 }}><Txt v="small">Спортсмену</Txt><Txt v="caption">Код выдаёт врач или тренер. Действует 72 часа</Txt></View>
+        <View style={{ height: 1, backgroundColor: P.divider }} />
+        <View style={{ gap: 2 }}><Txt v="small">Врачу и тренеру</Txt><Txt v="caption">Возьмите код сами в кабинете на сайте: меню профиля → «Приложение на телефоне». Действует 10 минут</Txt></View>
+      </Glass>
     </Screen>
   );
 }

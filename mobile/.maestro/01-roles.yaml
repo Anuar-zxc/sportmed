@@ -1,19 +1,25 @@
-# Чужие экраны не открываются ссылкой: до входа и спортсмену.
+# Чужие экраны не открываются ссылкой: до входа и спортсмену. Неверный код — понятная ошибка.
 appId: kz.sportmed.app
 name: roles
 ---
 - launchApp: { clearState: true, permissions: { all: allow } }
 - extendedWaitUntil: { visible: "Далее", timeout: 60000 }
-- openLink: sportmed://athlete/1
+- openLink: sportmed://athlete/a2
 - waitForAnimationToEnd
-- assertNotVisible: "Спортсмен-пример"
+- assertNotVisible: "Решение на сегодня"
 - openLink: sportmed://profile
 - waitForAnimationToEnd
 - assertNotVisible: "Выйти из аккаунта"
-- runFlow: common/login.yaml
-- openLink: sportmed://athlete/1
+- openLink: sportmed://onboarding/code?code=AAAAAA
+- extendedWaitUntil: { visible: "Код для входа", timeout: 8000 }
 - waitForAnimationToEnd
-- assertNotVisible: "Спортсмен-пример"
-- openLink: sportmed://decision/1
+- tapOn: "Продолжить"
+- extendedWaitUntil: { visible: ".*Такой код не найден.*", timeout: 8000 }
+- takeScreenshot: r1-bad
+- runFlow: common/login.yaml
+- openLink: sportmed://athlete/a2
+- waitForAnimationToEnd
+- assertNotVisible: "Белов Кирилл"
+- openLink: sportmed://decision/a2
 - waitForAnimationToEnd
 - assertNotVisible: "Что делаем.*"

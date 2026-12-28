@@ -7,3 +7,4 @@ android/
 expo-env.d.ts
 .env
 .env.*
+!.env.example

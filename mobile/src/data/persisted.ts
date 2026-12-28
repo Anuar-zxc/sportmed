@@ -8,7 +8,9 @@ const resets: (() => void)[] = [];
 /** Стирает из памяти всё, что хранит приложение (копии на телефоне удаляет deleteMyData). */
 export const resetAll = () => resets.forEach((f) => f());
 
-export function persisted<S extends object>(name: string, initial: S) {
+type Backend = Pick<typeof AsyncStorage, 'getItem' | 'setItem' | 'removeItem'>;
+/** backend — где лежит копия: обычное хранилище или защищённое (authStorage). */
+export function persisted<S extends object>(name: string, initial: S, backend: Backend = AsyncStorage as Backend) {
   const key = PREFIX + name;
   let state = initial;
   let touched = false; // изменили раньше, чем прочитали с диска, — диск не должен затереть новое
@@ -18,16 +20,16 @@ export function persisted<S extends object>(name: string, initial: S) {
   const subscribe = (f: () => void) => { subs.add(f); return () => { subs.delete(f); }; };
 
   /** Прочитано с телефона (или читать нечего). */
-  const ready: Promise<void> = AsyncStorage.getItem(key)
+  const ready: Promise<void> = backend.getItem(key)
     .then((raw) => { if (raw && !touched) { state = { ...initial, ...JSON.parse(raw) }; emit(); } })
     .catch(() => undefined);
 
-  const reset = () => { touched = true; state = initial; emit(); };
+  const reset = () => { touched = true; state = initial; emit(); if (backend !== AsyncStorage) backend.removeItem(key).catch(() => undefined); };
   resets.push(reset);
   return {
     get,
     ready,
-    set(next: S) { touched = true; state = next; emit(); AsyncStorage.setItem(key, JSON.stringify(next)).catch(() => undefined); },
+    set(next: S) { touched = true; state = next; emit(); backend.setItem(key, JSON.stringify(next)).catch(() => undefined); },
     reset,
     use: () => useSyncExternalStore(subscribe, get, get),
   };

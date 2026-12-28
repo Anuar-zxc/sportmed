@@ -1,17 +1,18 @@
-/* D2/D3: карточка спортсмена. Содержимое собрано под роль: тренер решает про тренировку, врач —
- * про здоровье и допуск, психолог — про состояние. Чужие разделы не показываем вовсе. */
+/* D2/D3: карточка спортсмена. Тренеру — готовность и нагрузка, врачу — ещё жалобы, ЭКГ и показатели браслета.
+ * Чего нет в ответе сервера, показываем как «нет данных», а не нулём. */
 import { useState, type ReactNode } from 'react';
 import { View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
-import { Button, Chip, Glass, GradientCard, Icon, IconTile, SampleNote, Screen, TopBar, Txt } from '@/ui/kit';
+import { Button, Chip, Glass, GradientCard, Icon, Screen, TopBar, Txt } from '@/ui/kit';
 import { Alarm, Note } from '@/ui/form';
 import { GradientChart } from '@/ui/charts';
+import { SyncNote } from '@/ui/SyncNote';
 import { usePalette } from '@/ui/theme';
-import { flagsFor, useAthlete, type Athlete } from '@/data/team';
-import { PARTICIPATION, QUESTIONS, answerText, isRed, wellnessNote } from '@/data/checkin';
-import { coachTitle, contactsStore, doctorTitle, notesStore, saveNote, useVerdicts } from '@/data/decisions';
-import { WEEKLY, WEEKLY_OPTIONS, weeklyScore } from '@/data/weekly';
-import { hhmm, hours, last7Days } from '@/data/dates';
+import { STATUS, flagsFor, lastEcg, rhythmOf, useAthlete } from '@/data/team';
+import { COMPLAINT, QUESTIONS, answerText, isRedNote } from '@/data/checkin';
+import { notesStore, saveNote, verdictTitle } from '@/data/decisions';
+import { dayKey, dayTitle, hhmm, hours, last7Days, weekday } from '@/data/dates';
+import type { Row } from '@/data/link';
 import { useSession } from '@/data/session';
 
 function Section({ title, right, children }: { title: string; right?: string; children: ReactNode }) {
@@ -22,8 +23,9 @@ function Line({ k, v, last }: { k: string; v: string; last?: boolean }) {
   return <View style={[{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 48, paddingVertical: 8 }, !last && { borderBottomWidth: 1, borderBottomColor: P.divider }]}><Txt v="text" style={{ flex: 1 }}>{k}</Txt><Txt v="small" style={{ maxWidth: '62%', textAlign: 'right' }}>{v}</Txt></View>;
 }
 const box = { paddingHorizontal: 18, paddingVertical: 6 } as const;
+const dec = (v: number, n = 1) => v.toFixed(n).replace('.', ',');
 
-/** Столбики за неделю: самочувствие или нагрузка. */
+/** Столбики за неделю: готовность или нагрузка. */
 function Bars({ values, max }: { values: (number | null)[]; max: number }) {
   const P = usePalette(), days = last7Days();
   return (
@@ -36,34 +38,84 @@ function Bars({ values, max }: { values: (number | null)[]; max: number }) {
   );
 }
 
-function Answers({ a, keys }: { a: Athlete; keys: string[] }) {
-  const qs = QUESTIONS.filter((q) => keys.includes(q.key));
-  return (
-    <Glass style={box}>
-      <Line k="Сколько спит" v={a.sleepHours == null ? '—' : hours(a.sleepHours)} />
-      {qs.map((q, i) => <Line key={q.key} k={q.short} v={answerText(q, a.answers[q.key])} last={i === qs.length - 1} />)}
-    </Glass>
-  );
-}
-
-function Hero({ a }: { a: Athlete }) {
+function Hero({ a }: { a: Row }) {
+  const { readiness, status, fc } = a.now;
   return (
     <GradientCard metric="readiness" radius={32} style={{ padding: 20, gap: 8 }}>
-      <Txt v="body" white>{a.local ? 'Самочувствие сегодня' : 'Готовность сегодня'}</Txt>
-      <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 6 }}><Txt v="num88">{a.score ?? '—'}</Txt>{a.score == null ? null : <Txt v="body" white style={{ marginBottom: 8 }}>/100</Txt>}</View>
-      <Chip kind="onGradient" title={a.score == null ? 'нет данных' : a.local ? wellnessNote(a.score) : a.score < 60 ? 'Ниже обычного' : 'В норме'} />
+      <Txt v="body" white>Готовность сегодня</Txt>
+      <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 6 }}><Txt v="num88">{readiness ?? '—'}</Txt>{readiness == null ? null : <Txt v="body" white style={{ marginBottom: 8 }}>/100</Txt>}</View>
+      <Chip kind="onGradient" title={STATUS[status]} />
+      {fc ? <Txt v="caption" white>{`Прогноз на завтра: около ${Math.round(fc.value * 10)}`}</Txt> : null}
     </GradientCard>
   );
 }
 
-function Verdicts({ id }: { id: string }) {
-  const v = useVerdicts(id);
-  if (!v.coach && !v.doctor) return null;
+function DecisionCard({ a }: { a: Row }) {
+  const d = a.decision;
+  if (!d) return null;
   return (
-    <Glass style={{ padding: 18, gap: 14 }}>
-      {v.doctor ? <View style={{ flexDirection: 'row', gap: 12 }}><Icon name="stetho" size={20} /><View style={{ flex: 1, gap: 2 }}><Txt v="caption">Врач</Txt><Txt v="body">{doctorTitle(v.doctor)}</Txt>{v.doctor.comment ? <Txt v="caption" tone="ink">{v.doctor.comment}</Txt> : null}</View></View> : null}
-      {v.coach ? <View style={{ flexDirection: 'row', gap: 12 }}><Icon name="whistle" size={20} /><View style={{ flex: 1, gap: 2 }}><Txt v="caption">Тренер · сегодня, {hhmm(v.coach.at)}</Txt><Txt v="body">{coachTitle(v.coach)}</Txt>{v.coach.comment ? <Txt v="caption" tone="ink">{v.coach.comment}</Txt> : null}</View></View> : null}
+    <Glass style={{ padding: 18, flexDirection: 'row', gap: 12 }}>
+      <Icon name={d.byDoctor ? 'stetho' : 'whistle'} size={20} />
+      <View style={{ flex: 1, gap: 2 }}><Txt v="caption">{`${d.by} · ${hhmm(d.ts)}`}</Txt><Txt v="body">{verdictTitle(d.status, d.byDoctor)}</Txt>{d.comment ? <Txt v="caption" tone="ink">{d.comment}</Txt> : null}</View>
     </Glass>
+  );
+}
+
+function Checkin({ a }: { a: Row }) {
+  const t = a.today, qs = QUESTIONS.filter((q) => ['sleep', 'fatigue', 'soreness'].includes(q.key));
+  const val = (k: string) => (k === 'sleep' ? t.sleep_quality : k === 'fatigue' ? t.fatigue : t.soreness);
+  if (t.readiness == null && t.fatigue == null) return <Section title="Утренний чек-ин"><Txt v="text">Сегодня чек-ина не было</Txt></Section>;
+  return (
+    <Section title="Утренний чек-ин">
+      <Glass style={box}>
+        <Line k="Сколько спал" v={t.sleep_hours == null ? '—' : hours(t.sleep_hours)} />
+        {qs.map((q, i) => <Line key={q.key} k={q.short} v={answerText(q, val(q.key))} last={i === qs.length - 1} />)}
+      </Glass>
+    </Section>
+  );
+}
+
+function Load({ a }: { a: Row }) {
+  const week = a.days.slice(-7).map((d) => d.load), sum = week.reduce<number>((x, y) => x + (y ?? 0), 0), { acwr, rr } = a.now;
+  return (
+    <Section title="Нагрузка за неделю" right={sum ? `всего ${sum}` : 'нет записей'}>
+      <Bars values={week} max={Math.max(...week.map((v) => v ?? 0))} />
+      <Txt v="caption">{`Минуты × тяжесть. К привычной нагрузке: ${acwr == null ? 'мало истории' : `×${dec(acwr, 2)}`}. Риск травмы: ${rr == null ? 'мало истории' : `×${dec(rr)} к среднему${rr >= 1.5 ? ' — повышен' : ''}`}. Это расчёт модели, решаете вы`}</Txt>
+    </Section>
+  );
+}
+
+function BandValues({ a }: { a: Row }) {
+  const last = <T,>(f: (d: Row['days'][number]) => T | null | undefined) => { for (let i = a.days.length - 1; i >= a.days.length - 7; i--) { const v = a.days[i] && f(a.days[i]); if (v != null) return v; } return null; };
+  const rhr = last((d) => d.rhr), base = last((d) => d.rhrBase), temp = last((d) => d.temp), ox = last((d) => d.band?.day?.nightSpo2), steps = last((d) => d.band?.day?.steps);
+  const pulse = a.days.slice(-7).filter((d) => d.rhr != null);
+  if (rhr == null && temp == null && ox == null && steps == null) return <Section title="Браслет"><Txt v="text">За неделю данных с браслета нет</Txt></Section>;
+  return (
+    <Section title="Браслет" right="последнее за неделю">
+      {pulse.length > 1 ? <GradientCard metric="pulse" radius={28} style={{ padding: 16, gap: 10 }}><Txt v="caption" white>Пульс покоя</Txt><GradientChart values={pulse.map((d) => d.rhr!)} days={pulse.map((d) => weekday(dayKey(d.date)))} height={70} /></GradientCard> : null}
+      <Glass style={box}>
+        <Line k="Пульс покоя" v={rhr == null ? 'нет данных' : `${rhr} уд/мин${base == null ? '' : `, норма ${base}`}`} />
+        <Line k="Температура ночью" v={temp == null ? 'нет данных' : `${temp > 0 ? '+' : ''}${dec(temp)} °C к норме`} />
+        <Line k="SpO2 ночью" v={ox == null ? 'нет данных' : `${ox} %`} />
+        <Line k="Шаги" v={steps == null ? 'нет данных' : String(steps)} last />
+      </Glass>
+    </Section>
+  );
+}
+
+function EcgCard({ a }: { a: Row }) {
+  const P = usePalette(), e = lastEcg(a), rhythm = rhythmOf(e?.ecg);
+  return (
+    <Section title="ЭКГ" right={e ? `${dayTitle(dayKey(e.date)).toLowerCase()}${e.ts ? `, ${hhmm(e.ts)}` : ''}` : undefined}>
+      {e ? (
+        <>
+          <GradientCard metric="ecg" radius={28} style={{ padding: 18, flexDirection: 'row', flexWrap: 'wrap', rowGap: 12 }}>
+            {([['Пульс', e.ecg.hr], ['QT', e.ecg.qt], ['QRS', e.ecg.qrs], ['RMSSD', e.ecg.rmssd], ['SDNN', e.ecg.sdnn]] as [string, number | undefined][]).map(([k, v]) => <View key={k} style={{ width: '33%' }}><Txt v="caption" white>{k}</Txt><Txt v="num22" white>{v || '—'}</Txt></View>)}
+          </GradientCard>
+          {rhythm ? <Glass radius={24} style={{ padding: 16, gap: 6, borderColor: P.ink, borderWidth: 1.5 }}><View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><Icon name="warn" size={18} /><Txt v="body" style={{ flex: 1 }}>{`Отметка ритма, ${rhythm} — не диагноз`}</Txt></View><Txt v="caption" tone="ink">Её поставил браслет. Алгоритм производителя никем не проверен, данные могут быть неточными</Txt></Glass> : null}
+        </>
+      ) : <Txt v="text">Записей пока нет</Txt>}
+    </Section>
   );
 }
 
@@ -73,94 +125,36 @@ function Private({ role, id }: { role: string; id: string }) {
   const dirty = text.trim() !== (saved?.text ?? '');
   return (
     <Section title="Мои заметки" right={saved && !dirty ? 'сохранено' : undefined}>
-      <Note label="Видите только вы" placeholder="Что обсудили, что проверить" value={text} onChange={setText} />
+      <Note label="Только на этом телефоне" placeholder="Что обсудили, что проверить" value={text} onChange={setText} />
       {dirty ? <Button kind="secondary" title="Сохранить заметку" onPress={() => saveNote(role, id, text)} /> : null}
     </Section>
-  );
-}
-
-function CoachView({ a }: { a: Athlete }) {
-  const load = a.load.reduce((x, y) => x + y, 0);
-  const h = a.health;
-  return (
-    <>
-      <Hero a={a} />
-      {h && h.part !== 'full' ? <Alarm title={h.part === 'none' ? 'Не может тренироваться' : 'Может тренироваться частично'} text="Так ответил спортсмен. Подробности — у врача" /> : null}
-      <Verdicts id={a.id} />
-      <Section title="Самочувствие за неделю"><Bars values={a.week} max={100} /></Section>
-      <Section title="Нагрузка за неделю" right={load ? `всего ${load}` : 'нет записей'}><Bars values={a.load} max={Math.max(...a.load)} /><Txt v="caption">Минуты × тяжесть по словам спортсмена</Txt></Section>
-    </>
-  );
-}
-
-function DoctorView({ a }: { a: Athlete }) {
-  const P = usePalette(), h = a.health, e = a.ecg;
-  return (
-    <>
-      {isRed(h) ? <Alarm title={h!.symptoms.join(', ')} text="Осмотрите спортсмена до любой нагрузки" /> : null}
-      <Verdicts id={a.id} />
-      <Section title="Жалобы">
-        {h ? (
-          <Glass style={box}>
-            {h.zones.length ? <Line k="Где болит" v={h.zones.join(', ')} /> : null}
-            {h.zones.length ? <Line k="Сила боли" v={`${h.pain} из 10`} /> : null}
-            {h.symptoms.length ? <Line k="Симптомы" v={h.symptoms.join(', ')} /> : null}
-            <Line k="Тренироваться" v={PARTICIPATION.find(([k]) => k === h.part)![1]} last={!h.note} />
-            {h.note ? <Line k="Своими словами" v={h.note} last /> : null}
-          </Glass>
-        ) : <Txt v="text">Сегодня жалоб нет</Txt>}
-      </Section>
-      <Section title="ЭКГ" right={e?.when}>
-        {e ? (
-          <>
-            <GradientCard metric="ecg" radius={28} style={{ padding: 18, flexDirection: 'row', flexWrap: 'wrap', rowGap: 12 }}>
-              {([['Пульс', e.hr], ['QT', e.qt], ['QRS', e.qrs], ['RMSSD', e.rmssd], ['SDNN', e.sdnn]] as [string, number | undefined][]).map(([k, v]) => <View key={k} style={{ width: '33%' }}><Txt v="caption" white>{k}</Txt><Txt v="num22" white>{v ?? '—'}</Txt></View>)}
-            </GradientCard>
-            {e.flagged ? <Glass radius={24} style={{ padding: 16, gap: 6, borderColor: P.ink, borderWidth: 1.5 }}><View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><Icon name="warn" size={18} /><Txt v="body">Отметка ритма — не диагноз</Txt></View><Txt v="caption" tone="ink">Её поставил браслет. Алгоритм производителя никем не проверен</Txt></Glass> : null}
-          </>
-        ) : <Txt v="text">Записей пока нет</Txt>}
-      </Section>
-      {a.pulse ? <Section title="Пульс покоя"><GradientCard metric="pulse" radius={28} style={{ padding: 16, gap: 10 }}><GradientChart values={a.pulse.days} days={last7Days()} height={70} /></GradientCard></Section> : null}
-      <Section title="Утренний чек-ин" right={a.synced}><Answers a={a} keys={['sleep', 'fatigue', 'soreness']} /></Section>
-      <Private role="doctor" id={a.id} />
-    </>
-  );
-}
-
-function PsyView({ a }: { a: Athlete }) {
-  const s = weeklyScore(a.weekly), contacted = contactsStore.use()[a.id];
-  const done = !!contacted && contacted >= (a.weekly?.at ?? 0);
-  return (
-    <>
-      {a.weekly?.talk ? (
-        <Glass style={{ padding: 18, gap: 14 }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}><IconTile icon="brain" metric="hrv" size={44} /><View style={{ flex: 1, gap: 2 }}><Txt v="body">Просит о разговоре</Txt><Txt v="caption">{done ? `Вы связались · ${hhmm(contacted)}` : 'Тренер об этом не знает'}</Txt></View></View>
-          {done ? null : <Button title="Отметить: связались" onPress={() => contactsStore.set({ ...contactsStore.get(), [a.id]: Date.now() })} />}
-        </Glass>
-      ) : null}
-      <Section title="Состояние сегодня" right={a.synced}><Answers a={a} keys={['mood', 'stress', 'fatigue', 'sleep']} /></Section>
-      <Section title="Неделя" right={s == null ? undefined : `${s} из 100`}>
-        {a.weekly ? <Glass style={box}>{WEEKLY.map((q, i) => <Line key={q.short} k={q.title} v={WEEKLY_OPTIONS.find(([x]) => x === a.weekly!.answers[i])?.[1] ?? '—'} last={i === WEEKLY.length - 1} />)}</Glass> : <Txt v="text">Недельный опрос не заполнен</Txt>}
-      </Section>
-      <Section title="Самочувствие по дням"><Bars values={a.week} max={100} /></Section>
-      <Private role="psychologist" id={a.id} />
-      <Txt v="caption">Опрос — повод поговорить, а не диагноз.</Txt>
-    </>
   );
 }
 
 export default function AthleteCard() {
   const { role } = useSession();
   const { id } = useLocalSearchParams<{ id: string }>();
-  const a = useAthlete(id), v = useVerdicts(a.id);
-  const flags = flagsFor(a, role);
-  const act = role === 'coach' ? (v.coach ? 'Изменить решение' : 'Принять решение') : role === 'doctor' ? (v.doctor ? 'Изменить допуск' : 'Поставить допуск') : null;
+  const a = useAthlete(id);
+  if (!a) return <Screen gap={20}><TopBar title="Спортсмен" /><SyncNote staff /><Txt v="text">Данных нет: спортсмена убрали из состава или нет связи</Txt></Screen>;
+  const flags = flagsFor(a, role), doctor = role === 'doctor', note = a.today.note;
+  /* Жалоба показана ниже целиком — в списке сигналов её не повторяем. */
+  const shown = flags.filter((f) => !note?.endsWith(f.text));
+  const locked = !doctor && a.decision?.byDoctor;
   return (
-    <Screen gap={20} footer={act ? <Button title={act} onPress={() => router.push(`/decision/${a.id}`)} /> : undefined}>
+    <Screen gap={20} footer={locked ? <Txt v="caption" style={{ textAlign: 'center' }}>Решение на сегодня принял врач. Изменить его может только врач</Txt> : <Button title={a.decision ? 'Изменить решение' : 'Решение на сегодня'} onPress={() => router.push(`/decision/${a.id}`)} />}>
       <TopBar title={a.name} />
-      {a.local ? null : <SampleNote text="Спортсмен-пример" />}
-      {flags.length ? <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>{flags.map((f) => <Chip key={f.text} kind={f.level >= 2 ? 'attention' : 'neutral'} title={f.text} />)}</View> : null}
-      {role === 'doctor' ? <DoctorView a={a} /> : role === 'psychologist' ? <PsyView a={a} /> : <CoachView a={a} />}
+      <SyncNote staff />
+      {doctor && isRedNote(note) ? <Alarm title={note!.slice(COMPLAINT.length)} text="Осмотрите спортсмена до любой нагрузки" /> : null}
+      {shown.length ? <Glass radius={24} style={{ padding: 18, gap: 12 }}>{shown.map((f) => <View key={f.text} style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}><Icon name={f.icon} size={18} /><Txt v={f.level === 1 ? 'text' : 'small'} tone="ink" style={{ flex: 1 }}>{f.text}</Txt></View>)}</Glass> : null}
+      <Hero a={a} />
+      <DecisionCard a={a} />
+      {doctor && note && !isRedNote(note) ? <Section title="Спортсмен написал"><Glass style={{ padding: 18 }}><Txt v="text" tone="ink">{note}</Txt></Glass></Section> : null}
+      {doctor ? <EcgCard a={a} /> : null}
+      <Checkin a={a} />
+      <Section title="Готовность за неделю"><Bars values={a.days.slice(-7).map((d) => d.readiness)} max={100} /></Section>
+      <Load a={a} />
+      <BandValues a={a} />
+      <Private role={role} id={a.id} />
     </Screen>
   );
 }

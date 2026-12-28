@@ -28,7 +28,7 @@ async function daily(identifier: string, title: string, body: string, time: stri
 export async function setMorning(time: string | null): Promise<boolean> {
   if (time) {
     if (!(await allowed())) return false;
-    await daily(MORNING, 'Утренний чек-ин', 'Минута на шесть вопросов — и готово', time);
+    await daily(MORNING, 'Утренний чек-ин', 'Минута на вопросы — и готово', time);
   } else if (Platform.OS !== 'web') await Notifications.cancelScheduledNotificationAsync(MORNING);
   updateSettings({ morning: time });
   return true;

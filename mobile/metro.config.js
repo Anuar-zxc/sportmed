@@ -8,5 +8,5 @@ const repoRoot = path.resolve(__dirname, '..');
 config.watchFolders = [...(config.watchFolders || []), repoRoot];
 config.resolver.nodeModulesPaths = [path.resolve(__dirname, 'node_modules')];
 const esc = (p) => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-config.resolver.blockList = ['tests', 'tools', 'node_modules', '.github'].map((d) => new RegExp('^' + esc(path.join(repoRoot, d)) + '\\/.*'));
+config.resolver.blockList = ['tests', 'tools', 'backend', 'deploy', 'ml', 'node_modules', '.github'].map((d) => new RegExp('^' + esc(path.join(repoRoot, d)) + '\\/.*'));
 module.exports = config;

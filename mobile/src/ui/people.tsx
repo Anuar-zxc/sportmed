@@ -1,9 +1,10 @@
 /* Строка спортсмена для экранов штаба. */
 import { Pressable, View } from 'react-native';
-import { Chip, Icon, Txt } from './kit';
+import { Icon, Txt } from './kit';
 import { MetricFill } from './MetricFill';
 import { usePalette } from './theme';
-import type { Athlete, Flag } from '@/data/team';
+import type { Row } from '@/data/link';
+import type { Flag } from '@/data/team';
 
 /** Готовность кружком: «внимание» — инверсный, норма — градиент, нет данных — прочерк. */
 export function ScoreBadge({ value, attention, size = 44 }: { value: number | null; attention?: boolean; size?: number }) {
@@ -14,17 +15,18 @@ export function ScoreBadge({ value, attention, size = 44 }: { value: number | nu
   return <View style={[box, { overflow: 'hidden' }]}><MetricFill metric="readiness" radius={size / 2} /><Txt v="small" white>{value}</Txt></View>;
 }
 
-export function AthleteRow({ a, flags, onPress, last }: { a: Athlete; flags: Flag[]; onPress: () => void; last?: boolean }) {
+export function AthleteRow({ a, flags, hot, onPress, last }: { a: Row; flags: Flag[]; hot: boolean; onPress: () => void; last?: boolean }) {
   const P = usePalette();
-  const top = flags[0], hot = (top?.level ?? 0) >= 2;
+  const top = flags[0], what = top ? top.text + (flags.length > 1 ? ` и ещё ${flags.length - 1}` : '') : 'всё в порядке';
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={`${a.name}. ${top?.text ?? 'Всё в порядке'}`} onPress={onPress}
+    <Pressable accessibilityRole="button" accessibilityLabel={`${a.name}. ${what}`} onPress={onPress}
       style={[{ flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 12, paddingHorizontal: 10, minHeight: 72 }, !last && { borderBottomWidth: 1, borderBottomColor: P.divider }]}>
-      <ScoreBadge value={a.score} attention={hot} />
+      <ScoreBadge value={a.now.readiness} attention={hot} />
       <View style={{ flex: 1, gap: 3 }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><Txt v="body" lines={1}>{a.name}</Txt>{a.local ? <Chip title="этот телефон" /> : null}</View>
-        <Txt v="caption" tone={hot ? 'ink' : 'muted'}>{top ? top.text + (flags.length > 1 ? ` и ещё ${flags.length - 1}` : '') : `всё в порядке · ${a.synced}`}</Txt>
+        <Txt v="body" lines={1}>{a.name}</Txt>
+        <Txt v="caption" tone={hot ? 'ink' : 'muted'}>{what}</Txt>
       </View>
+      {a.decision ? <Icon name="check" size={16} /> : null}
       <Icon name="chev" size={16} />
     </Pressable>
   );

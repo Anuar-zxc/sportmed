@@ -13,5 +13,5 @@ name: lock
 - takeScreenshot: l1-on
 - stopApp
 - launchApp
-- extendedWaitUntil: { visible: "0 из 2", timeout: 60000 } # открылось само, как только узнало лицо
+- extendedWaitUntil: { visible: ". из 2", timeout: 60000 } # открылось само, как только узнало лицо
 - takeScreenshot: l2-open
