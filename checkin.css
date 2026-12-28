@@ -35,5 +35,5 @@
 .ci-ok { width: 56px; height: 56px; border-radius: 18px; display: grid; place-items: center; background: var(--mint-soft); color: var(--mint); }
 .ci-actions { display: flex; flex-direction: column; gap: 10px; }
 .ci-msgr { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-#ci-err:empty { display: none; }
+#ci-err:empty, #ci-status:empty { display: none; }
 @media (min-width: 480px) { .ci-scale-11 { grid-template-columns: repeat(11, minmax(0, 1fr)); } .ci-scale-11 button { font-size: 16px; } .ci-card { padding: 28px 26px; } }

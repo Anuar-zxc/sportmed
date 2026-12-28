@@ -96,6 +96,11 @@
     return s;
   }
 
+  /* Команда на сервере: прогноз приходит готовым. Модели нужны настроение и стресс, а их видит только психолог */
+  function serverForecast(f) {
+    return f ? { value: f.v, lo: f.lo, hi: f.hi, pLow: f.p, lowRate: ML.models.readiness.low_rate, groups: ML.READINESS_GROUPS.map(function (name, i) { return { name: name, v: f.g[i] }; }) } : null;
+  }
+
   function applyML(a) {
     a.series = seriesOf(a.days);
     if (!ML || !ML.ready) return;
@@ -112,7 +117,8 @@
         dd.rr = r.rr;
       }
       dd.fc = null;
-      if (s.readiness[k] === s.readiness[k] && k >= 7) dd.fc = ML.predictReadiness(ML.readinessFeaturesAt(s, k));
+      if (a.server) dd.fc = dd.der ? serverForecast(dd.der.fc) : null;
+      else if (s.readiness[k] === s.readiness[k] && k >= 7) dd.fc = ML.predictReadiness(ML.readinessFeaturesAt(s, k));
     }
   }
 
@@ -261,8 +267,8 @@
   /* ---------- Режим «Моя команда»: спортсмен из реальных записей ---------- */
   function isoOf(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
 
-  function buildPilotAthlete(p, today, records) {
-    var rec = records[p.id] || {};
+  function buildPilotAthlete(p, today, records, derived) {
+    var rec = records[p.id] || {}, der = (derived && derived[p.id]) || {};
     var dates = Object.keys(rec).sort();
     var span = DAYS;
     if (dates.length) {
@@ -297,6 +303,8 @@
         } : null,
         band: r && r.band ? r.band : null,
         noteTxt: r && r.note ? String(r.note).slice(0, 300) : null,
+        der: der[isoOf(d)] || null,   // посчитано сервером: прогноз, обобщённый статус чек-ина
+        ci: !!(r && r.ci),            // администратору сервер сообщает только, что чек-ин был
         userCheckin: !!hasWell
       });
     }
@@ -333,7 +341,7 @@
       id: p.id, first: parts.slice(1).join(' '), last: parts[0] || p.name, name: p.name, short: p.name,
       initials: initials.toUpperCase(), pos: p.pos, posName: POS[p.pos] || p.pos || 'Спортсмен', num: p.num, age: p.age || null,
       profile: 'pilot', days: days, labs: null, prevLabs: null, labDate: null, prevLabDate: null,
-      custom: false, pilot: true, recDays: dates.length
+      custom: false, pilot: true, server: !!derived, recDays: dates.length
     };
     applyML(a);
     return a;
@@ -363,7 +371,7 @@
     var prev = a.days[idx - 7] || d;
     var s = {
       date: d.date, readiness: d.readiness, recovery: d.recovery, risk: d.risk, rr: d.rr, inj: d.inj, injX: d.injX,
-      fc: d.fc, well: d.well, userCheckin: !!d.userCheckin,
+      fc: d.fc, well: d.well, der: d.der || null, note: d.noteTxt || null, userCheckin: !!d.userCheckin,
       hrv: d.hrv, hrvBase: d.hrvBase, sleep: d.sleep, rhr: d.rhr, acwr: d.acwr, hiRatio: d.hiRatio,
       load: d.load, resp: d.resp, temp: d.temp, band: d.band || null,
       prevReadiness: prev.readiness, prevRecovery: prev.recovery
@@ -462,7 +470,7 @@
     var athletes;
     if (options.pilot) {
       var recs = options.pilot.records || {};
-      athletes = (options.pilot.athletes || []).map(function (p) { return buildPilotAthlete(p, today, recs); });
+      athletes = (options.pilot.athletes || []).map(function (p) { return buildPilotAthlete(p, today, recs, options.pilot.derived); });
     } else {
       athletes = ROSTER.map(function (r, i) { return buildAthlete(r, i, today, checkins); });
       (options.custom || []).forEach(function (c, i) { athletes.push(buildCustom(c, i, today, checkins)); });

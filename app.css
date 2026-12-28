@@ -825,3 +825,20 @@ body.has-welcome { overflow: hidden; }
 .band-assess-list { display: grid; gap: 4px; margin-top: 8px; }
 @media (max-width: 640px) { .band-kinds { grid-template-columns: minmax(0, 1fr); } .band-live-num b { font-size: 44px; } .band-day-kv { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (prefers-reduced-motion: reduce) { .band-bar i, .band-kind { transition: none; } }
+
+/* ======================= Кабинет на сервере: вход, сотрудники, связь ======================= */
+body.has-welcome .toasts { z-index: 510; }
+.pass-box { position: relative; display: block; }
+.pass-box .input { width: 100%; padding-right: 104px; }
+.pass-eye { position: absolute; right: 5px; top: 50%; transform: translateY(-50%); min-height: 36px; padding: 0 11px; border: 0; border-radius: 9px; background: none; color: var(--text-2); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.pass-eye:hover { background: var(--panel-3); color: var(--text); }
+.pass-eye:focus-visible { outline: 2px solid var(--violet-strong); outline-offset: 1px; }
+.role-checks { margin: 0; padding: 0; border: 0; gap: 10px; min-width: 0; }
+.role-checks legend { padding: 0; margin-bottom: 9px; }
+.role-checks .check span { min-width: 0; }
+.role-checks .check b { display: block; color: var(--text); font-weight: 600; }
+.role-checks .check .muted { font-size: 12.5px; }
+.chips { display: inline-flex; flex-wrap: wrap; gap: 4px 12px; }
+.sync-pill { position: fixed; z-index: 140; left: 50%; bottom: 20px; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; width: max-content; max-width: min(620px, calc(100vw - 32px)); padding: 11px 16px; border-radius: 14px; background: var(--panel); border: 1px solid var(--orange-line); box-shadow: var(--shadow-pop); color: var(--text); font-size: 13.5px; line-height: 1.45; }
+.sync-pill .icon-sm { flex: none; color: var(--orange); }
+@media print { .sync-pill { display: none; } }
