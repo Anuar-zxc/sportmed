@@ -1,4 +1,6 @@
 ml/
+backend/
+deploy/
 mobile/
 ios/
 tools/
@@ -6,5 +8,3 @@ tests/
 .github/
 README.md
 .gitignore
-backend/
-deploy/
