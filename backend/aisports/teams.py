@@ -12,7 +12,7 @@ from .teamdata import seal_link_key
 
 
 def create_team(db: Session, vault: Vault, name: str, sport: str = "") -> Team:
-    public_id = b64u(os.urandom(9))
+    public_id = os.urandom(9).hex()  # номер указывают в командах: дефис в начале приняли бы за параметр
     team = Team(public_id=public_id, name=name, sport=sport, link_id=b64u(os.urandom(6)),
                 link_key=seal_link_key(vault, public_id, b64u(os.urandom(32))), rev=1)
     db.add(team)

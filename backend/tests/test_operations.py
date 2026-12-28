@@ -66,6 +66,7 @@ def test_new_team_from_command_line(app: object, capsys: pytest.CaptureFixture[s
     assert main([*args, "cli@sport.test", "--roles", "admin,doctor"]) == 0
     out = capsys.readouterr().out
     team_id = out.split(": ")[1].split("\n")[0]
+    assert team_id.isalnum()  # «--team -8pp…» команда не поняла бы
     token = out.rsplit("#join=", 1)[1].strip()
     b = Browser(app)
     b.team = team_id
