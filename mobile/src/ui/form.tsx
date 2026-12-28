@@ -1,5 +1,6 @@
-/* Поля для опросов: варианты словами, «таблетки», шаг +/−, поле комментария. */
-import { Pressable, TextInput, View } from 'react-native';
+/* Поля: варианты словами, «таблетки», шаг +/−, комментарий, строка ввода для входа. */
+import { useState } from 'react';
+import { Pressable, TextInput, View, type TextInputProps } from 'react-native';
 import { Glass, Icon, Txt, glass } from './kit';
 import { usePalette } from './theme';
 import { T } from './tokens';
@@ -67,6 +68,28 @@ export function Note({ value, onChange, label, placeholder }: { value: string; o
         style={[T.text, { color: P.ink, minHeight: 44, padding: 0, textAlignVertical: 'top' }]} />
     </Glass>
   );
+}
+
+/** Строка ввода с подписью. secret — пароль с кнопкой «Показать». */
+export function Field({ label, hint, secret, ...input }: { label: string; hint?: string; secret?: boolean } & TextInputProps) {
+  const P = usePalette();
+  const [open, setOpen] = useState(false);
+  return (
+    <View style={{ gap: 8 }}>
+      <Txt v="caption">{label}</Txt>
+      <Glass radius={20} style={{ height: 58, paddingHorizontal: 18, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+        <TextInput {...input} secureTextEntry={secret && !open} autoCorrect={false} autoCapitalize="none" placeholderTextColor={P.muted} accessibilityLabel={label} style={[T.body, { flex: 1, minWidth: 0, color: P.ink, height: 56, padding: 0 }]} />
+        {secret ? <Pressable accessibilityRole="button" accessibilityLabel={open ? 'Скрыть пароль' : 'Показать пароль'} hitSlop={14} onPress={() => setOpen(!open)}><Txt v="caption" tone="ink">{open ? 'Скрыть' : 'Показать'}</Txt></Pressable> : null}
+      </Glass>
+      {hint ? <Txt v="caption">{hint}</Txt> : null}
+    </View>
+  );
+}
+
+/** Ошибка под формой: её озвучивает VoiceOver. */
+export function FormError({ text }: { text: string }) {
+  if (!text) return null;
+  return <View accessible accessibilityRole="alert" accessibilityLiveRegion="polite" style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><Icon name="warn" size={18} /><Txt v="caption" tone="ink" style={{ flex: 1 }}>{text}</Txt></View>;
 }
 
 /** Важное предупреждение: видно в обеих темах. */

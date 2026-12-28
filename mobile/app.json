@@ -69,7 +69,14 @@
           "neverForLocation": true,
           "bluetoothAlwaysPermission": "SportMed подключается к браслету E500, чтобы забирать пульс, HRV, сон и ЭКГ."
         }
-      ]
+      ],
+      [
+        "expo-secure-store",
+        {
+          "faceIDPermission": "Вход в SportMed по Face ID — чтобы ваши данные не увидел посторонний."
+        }
+      ],
+      "expo-web-browser"
     ],
     "experiments": {
       "typedRoutes": true

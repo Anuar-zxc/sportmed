@@ -1,6 +1,7 @@
 /* Кто входит. От роли зависит длина пути: спортсмену нужны согласия и браслет, штабу — только код и имя. */
 import { Pressable, View } from 'react-native';
 import { router } from 'expo-router';
+import { accountStore, signOut } from '@/data/auth';
 import { Glass, Icon, IconTile, Screen, Spacer, Title, TopBar, Txt } from '@/ui/kit';
 import type { Role } from '@/data/session';
 import type { IconName } from '@/ui/icons';
@@ -14,9 +15,11 @@ const ROLES: [Role, IconName, MetricKey, string, string][] = [
 ];
 
 export default function RolePick() {
+  const me = accountStore.use();
+  const leave = () => { signOut().catch(() => undefined); router.replace('/auth'); };
   return (
     <Screen gap={12}>
-      <TopBar title="Вход" />
+      <TopBar title="Роль" />
       <Spacer h={12} />
       <Title title="Кто вы?" />
       <Spacer h={4} />
@@ -29,6 +32,7 @@ export default function RolePick() {
           </Glass>
         </Pressable>
       ))}
+      {me.id ? <Pressable accessibilityRole="button" hitSlop={12} onPress={leave} style={{ alignSelf: 'center', marginTop: 12 }}><Txt v="small">Войти в другой аккаунт</Txt></Pressable> : null}
     </Screen>
   );
 }

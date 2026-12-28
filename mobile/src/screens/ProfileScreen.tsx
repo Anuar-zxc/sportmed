@@ -11,6 +11,8 @@ import { MORNING_TIMES, setMorning } from '@/data/reminders';
 import { settingsStore, updateSettings } from '@/data/settings';
 import { setLock } from '@/data/lock';
 import { deleteMyData, exportMyData } from '@/data/myData';
+import { accountStore, deleteAccount, recover, signOut } from '@/data/auth';
+import { errorText, showLogin, type Login } from '@/data/authText';
 
 function Item({ icon, title, value, onPress, last, children }: { icon: IconName; title: string; value?: string; onPress?: () => void; last?: boolean; children?: ReactNode }) {
   const { palette: P } = useTheme();
@@ -57,11 +59,21 @@ export default function ProfileScreen() {
   const failed = () => Alert.alert('Не получилось', 'Попробуйте ещё раз');
   const askLogout = () => Alert.alert('Выйти?', isStaff(s.role) ? 'Заметки и решения останутся на этом телефоне.' : 'Чек-ины и замеры останутся на этом телефоне. Чтобы стереть их, выберите «Удалить аккаунт и данные».', [
     { text: 'Отмена', style: 'cancel' },
-    { text: 'Выйти', onPress: () => { resetSession(); router.replace('/onboarding'); } },
+    { text: 'Выйти', onPress: () => { signOut().catch(() => undefined); resetSession(); router.replace(me.id ? '/auth' : '/onboarding'); } },
   ]);
-  const askDelete = () => Alert.alert('Удалить аккаунт и данные?', 'Сотрём с телефона вход, согласия, чек-ины и решения. Вернуть их не получится.', [
+  const me = accountStore.use();
+  const login: Login | null = me.email ? { email: me.email } : me.phone ? { phone: me.phone } : null;
+  /* Пароль меняем через код: так его не сменит тот, кто взял открытый телефон. */
+  const askPassword = () => { if (login) Alert.alert('Сменить пароль?', `Пришлём код: ${showLogin(login)}`, [{ text: 'Отмена', style: 'cancel' }, { text: 'Получить код', onPress: () => { recover(login).then((e) => { if (e) Alert.alert('Не получилось', e); }).catch(failed); } }]); };
+  const remove = async () => {
+    const r = await deleteAccount();
+    if (!r.ok) { Alert.alert('Аккаунт не удалён', errorText(r.error)); return; }
+    await deleteMyData();
+    router.replace('/onboarding');
+  };
+  const askDelete = () => Alert.alert('Удалить аккаунт и данные?', me.id ? 'Удалим аккаунт на сервере и все записи на этом телефоне. Вернуть их не получится.' : 'Сотрём с телефона вход, согласия, чек-ины и решения. Вернуть их не получится.', [
     { text: 'Отмена', style: 'cancel' },
-    { text: 'Удалить', style: 'destructive', onPress: () => { deleteMyData().then(() => router.replace('/onboarding')).catch(failed); } },
+    { text: 'Удалить', style: 'destructive', onPress: () => { remove().catch(failed); } },
   ]);
   const role = ROLE_TITLES[s.role];
   return (
@@ -78,6 +90,12 @@ export default function ProfileScreen() {
         <Icon name="chev" size={16} />
       </Pressable>
       <View style={{ height: 4 }} />
+      {login ? (
+        <Glass style={{ padding: 8 }}>
+          <Item icon="team" title={'email' in login ? 'Почта' : 'Телефон'} value={showLogin(login)} />
+          <Item icon="lock" title="Сменить пароль" last onPress={askPassword} />
+        </Glass>
+      ) : null}
       <Glass style={{ padding: 8 }}>
         {isStaff(s.role) ? null : (
           <Item icon="bell" title="Напоминать о чек-ине" value={morning ?? 'выкл'} onPress={() => setTimeOpen(!timeOpen)}>

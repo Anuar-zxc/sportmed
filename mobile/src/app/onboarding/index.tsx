@@ -20,8 +20,8 @@ export default function Intro() {
   return (
     <View style={{ flex: 1 }}>
       <Screen scroll={false} footer={<View style={{ gap: 6 }}>
-        <Button title={last ? 'Начать' : 'Далее'} onPress={() => (last ? router.push('/onboarding/role') : setI(i + 1))} />
-        <Pressable accessibilityRole="button" disabled={last} onPress={() => router.push('/onboarding/role')} style={{ height: 40, alignItems: 'center', justifyContent: 'center', opacity: last ? 0 : 1 }}><Txt v="small">Сразу ко входу</Txt></Pressable>
+        <Button title={last ? 'Начать' : 'Далее'} onPress={() => (last ? router.push('/auth') : setI(i + 1))} />
+        <Pressable accessibilityRole="button" disabled={last} onPress={() => router.push('/auth')} style={{ height: 40, alignItems: 'center', justifyContent: 'center', opacity: last ? 0 : 1 }}><Txt v="small">Сразу ко входу</Txt></Pressable>
       </View>}>
         {slide.photo ? <PhotoHeader source={slide.photo} /> : (
           <>

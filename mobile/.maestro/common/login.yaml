@@ -4,6 +4,9 @@ appId: kz.sportmed.app
 - launchApp: { clearState: true, permissions: { all: allow } }
 - extendedWaitUntil: { visible: "Сразу ко входу", timeout: 60000 }
 - tapOn: "Сразу ко входу"
+- extendedWaitUntil: { visible: "Продолжить без аккаунта", timeout: 8000 }
+- waitForAnimationToEnd
+- tapOn: "Продолжить без аккаунта"
 - extendedWaitUntil: { visible: "Кто вы.*", timeout: 8000 }
 - waitForAnimationToEnd
 - takeScreenshot: login-role

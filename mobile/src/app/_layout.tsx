@@ -10,6 +10,7 @@ import { useAutoBand } from '@/band/auto';
 import { useBandLogging } from '@/data/bandLog';
 import { usePhoneSteps } from '@/data/steps';
 import { LockGate } from '@/ui/LockGate';
+import { accountStore, useSignedIn } from '@/data/auth';
 import { isStaff, namesStore, useSession } from '@/data/session';
 import { settingsStore } from '@/data/settings';
 import { ThemeProvider, usePalette, type ThemePref } from '@/ui/theme';
@@ -28,13 +29,14 @@ function Root() {
   const P = usePalette();
   const s = useSession();
   const staff = isStaff(s.role);
+  const inside = useSignedIn() && s.onboarded; // вошли и прошли знакомство
   useBandLogging();
   usePhoneSteps();
-  useAutoBand(s.onboarded && !staff);
+  useAutoBand(inside && !staff);
   const bar = P.scheme === 'dark' ? 'light' : 'dark';
   useEffect(() => { if (Platform.OS !== 'web') SystemUI.setBackgroundColorAsync(P.bg).catch(() => undefined); }, [P.bg]);
   const [ready, setReady] = useState(false);
-  useEffect(() => { Promise.all([settingsStore.ready, namesStore.ready]).then(() => setReady(true)); }, []);
+  useEffect(() => { Promise.all([settingsStore.ready, namesStore.ready, accountStore.ready]).then(() => setReady(true)); }, []);
   /* Вошли в прошлой версии приложения: имя ещё не запомнено для этой роли. */
   useEffect(() => { if (ready && s.onboarded && s.name && !namesStore.get()[s.role]) namesStore.set({ ...namesStore.get(), [s.role]: s.name }); }, [ready, s.onboarded, s.name, s.role]);
   /* Роль и защита входа ещё не прочитаны — не знаем, что можно показывать. */
@@ -45,7 +47,7 @@ function Root() {
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: P.bg }, animation: 'slide_from_right', statusBarStyle: bar }}>
         <Stack.Screen name="index" />
         {/* Экраны по роли: ссылкой sportmed://… чужой раздел не открыть. */}
-        <Stack.Protected guard={s.onboarded && !staff}>
+        <Stack.Protected guard={inside && !staff}>
           <Stack.Screen name="(athlete)" />
           <Stack.Screen name="readiness" />
           <Stack.Screen name="metric/[id]" />
@@ -60,15 +62,15 @@ function Root() {
           <Stack.Screen name="ecg/index" />
           <Stack.Screen name="ecg/measure" />
         </Stack.Protected>
-        <Stack.Protected guard={s.onboarded && staff}>
+        <Stack.Protected guard={inside && staff}>
           <Stack.Screen name="(staff)" />
           <Stack.Screen name="athlete/[id]" />
           <Stack.Screen name="decision/[id]" />
         </Stack.Protected>
-        <Stack.Protected guard={s.onboarded && !staff}>
+        <Stack.Protected guard={inside && !staff}>
           <Stack.Screen name="ecg/result" />
         </Stack.Protected>
-        <Stack.Protected guard={s.onboarded && !staff}>
+        <Stack.Protected guard={inside && !staff}>
           <Stack.Screen name="band/wear" />
         </Stack.Protected>
       </Stack>
