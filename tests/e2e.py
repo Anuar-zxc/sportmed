@@ -431,7 +431,7 @@ def welcome_sign_in_and_out(b):
     assert pg.text("#me-name") == "Ербол Сапаров" and pg.text("#me-role") == "Главный тренер"
     pg.p.reload(); pg.p.wait_for_timeout(800)
     assert pg.p.locator("#welcome").count() == 0, "после входа экран приветствия не показывается"
-    assert pg.p.locator(".ring").count() >= 1 and pg.p.locator("canvas.live-canvas").count() == 1
+    assert pg.p.locator(".today-main.mg b").count() >= 1 and pg.p.locator("canvas.live-canvas").count() == 1
     # выход
     pg.p.click('[data-action="profile"]'); pg.p.click('[data-action="signout"]'); pg.p.wait_for_timeout(300)
     assert pg.p.is_visible("#welcome")
@@ -756,7 +756,7 @@ def mobile_menu_and_no_horizontal_scroll(b):
     # кабинет: экран входа (браслет не наезжает на логотип) и все разделы демо
     pg = Page(b, mobile=True, no_profile=True)
     pg.go("/app", 500)
-    br, st = pg.p.evaluate("() => [document.querySelector('.wc-brand').getBoundingClientRect().bottom, document.querySelector('.wc-stage').getBoundingClientRect().top]")
+    br, st = pg.p.evaluate("() => [document.querySelector('.wc-brand').getBoundingClientRect().bottom, document.querySelector('.wc-cards').getBoundingClientRect().top]")
     assert st >= br, (br, st)
     pg.close()
     pg = Page(b, mobile=True)
@@ -822,7 +822,7 @@ def band_page_without_bluetooth(b):
 @test
 def landing_band_scene(b):
     pg = Page(b).go("/", 800)
-    assert pg.p.locator(".bs-band img").count() == 1 and pg.p.evaluate("document.querySelector('.bs-band img').naturalWidth") > 0
+    assert pg.p.locator(".bs-photo img").count() == 1 and pg.p.evaluate("document.querySelector('.bs-photo img').naturalWidth") > 0
     assert pg.p.locator(".bs-chip").count() == 5 and "Один браслет снимает все измерения" in pg.text("#band")
     pg.check_clean()
     pg.close()

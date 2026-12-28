@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>AI Sports Precision Medicine — цифровой двойник спортсмена</title>
 <meta name="description" content="Кабинет врача и тренера: готовность, восстановление и ранние сигналы риска по данным браслета и утреннего чек-ина. Данные команды остаются у вас.">
-<meta name="theme-color" content="#fbf8f3">
+<meta name="theme-color" content="#f4f3f1">
 <link rel="canonical" href="https://sportmed-eight.vercel.app/">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="icon" href="favicon-32.png" sizes="32x32" type="image/png">
@@ -33,7 +33,7 @@
 <body class="landing">
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
 <defs>
-<linearGradient id="g-brand" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffd56e"/><stop offset="1" stop-color="#ff9867"/></linearGradient>
+<linearGradient id="g-brand" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1f35c8"/><stop offset="1" stop-color="#49e0be"/></linearGradient>
 <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></symbol>
 <symbol id="i-x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></symbol>
 <symbol id="i-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></symbol>
@@ -73,7 +73,7 @@
 <header class="site-header">
   <div class="wrap header-row">
     <a class="brand" href="/" aria-label="AI Sports Precision Medicine — на главную">
-      <svg class="brand-mark" viewBox="0 0 34 34" aria-hidden="true"><rect width="34" height="34" rx="10" fill="url(#g-brand)"/><path d="M6 18h5l2.5-6 4 11 3-8 1.5 3H28" fill="none" stroke="#2a1606" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <svg class="brand-mark" viewBox="0 0 34 34" aria-hidden="true"><rect width="34" height="34" rx="10" fill="url(#g-brand)"/><path d="M6 18h5l2.5-6 4 11 3-8 1.5 3H28" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
       <span class="brand-text"><b>AI Sports</b><small>Precision Medicine</small></span>
     </a>
     <nav class="top-nav" aria-label="Основная навигация">
@@ -127,21 +127,16 @@
       </ul>
     </div>
 
-    <div class="band-scene" role="img" aria-label="Браслет AI Sports снимает пульс, вариабельность ритма, кислород в крови и температуру кожи">
-      <div class="bs-stage">
-        <div class="bs-glow"></div>
-        <svg class="bs-orbit" viewBox="0 0 520 520" aria-hidden="true"><circle cx="260" cy="260" r="236" class="o1"/><circle cx="260" cy="260" r="176" class="o2"/></svg>
-        <div class="bs-band"><img src="band-v5.webp" srcset="band-v5-s.webp 473w, band-v5.webp 655w" sizes="(max-width: 600px) 300px, 420px" width="1000" height="1000" alt="" decoding="async" fetchpriority="high"></div>
-        <div class="bs-sensor"><span></span></div>
-        <div class="bs-ring" aria-hidden="true">
-          <div class="bs-chip" style="--a:-62deg"><i class="hr"><svg class="icon-sm"><use href="#i-heart"/></svg></i><b data-live="hr">61</b><span>уд/мин</span></div>
-          <div class="bs-chip" style="--a:18deg"><i><svg class="icon-sm"><use href="#i-activity"/></svg></i><b data-live="hrv">64</b><span>HRV, мс</span></div>
-          <div class="bs-chip" style="--a:104deg"><i><svg class="icon-sm"><use href="#i-drop"/></svg></i><b data-live="spo2">98</b><span>SpO₂, %</span></div>
-          <div class="bs-chip" style="--a:196deg"><i><svg class="icon-sm"><use href="#i-temp"/></svg></i><b data-live="temp">36,4</b><span>°C кожи</span></div>
-          <div class="bs-chip" style="--a:278deg"><i><svg class="icon-sm"><use href="#i-sleep"/></svg></i><b data-live="sleep">7:42</b><span>сон</span></div>
-        </div>
+    <div class="band-scene" role="img" aria-label="Спортсменка с браслетом AI Sports на пробежке; рядом показатели браслета: пульс, вариабельность ритма, кислород в крови, температура и сон">
+      <div class="bs-photo"><img src="photo-run.webp" width="900" height="1200" alt="" decoding="async" fetchpriority="high"></div>
+      <div class="bs-cards" aria-hidden="true">
+        <div class="bs-chip mg mg-pulse"><i><svg class="icon"><use href="#i-heart"/></svg></i><b data-live="hr">61</b><span>Пульс, уд/мин</span></div>
+        <div class="bs-chip mg mg-hrv"><i><svg class="icon"><use href="#i-activity"/></svg></i><b data-live="hrv">64</b><span>HRV, мс</span></div>
+        <div class="bs-chip mg mg-spo2"><i><svg class="icon"><use href="#i-drop"/></svg></i><b data-live="spo2">98</b><span>SpO₂, %</span></div>
+        <div class="bs-chip mg mg-temp"><i><svg class="icon"><use href="#i-temp"/></svg></i><b data-live="temp">36,4</b><span>°C кожи</span></div>
+        <div class="bs-chip mg mg-sleep"><i><svg class="icon"><use href="#i-sleep"/></svg></i><b data-live="sleep">7:42</b><span>Сон</span></div>
       </div>
-      <div class="bs-ecg" aria-hidden="true"><svg viewBox="0 0 600 80" preserveAspectRatio="none"><path class="ecg-path" d="M0 40 H60 L72 40 L80 18 L90 62 L100 40 H160 L172 40 L180 18 L190 62 L200 40 H260 L272 40 L280 18 L290 62 L300 40 H360 L372 40 L380 18 L390 62 L400 40 H460 L472 40 L480 18 L490 62 L500 40 H600"/></svg><span>Браслет AI Sports · данные идут в кабинет каждую ночь</span></div>
+      <p class="bs-cap" aria-hidden="true">Браслет AI Sports · данные идут в кабинет каждую ночь</p>
     </div>
   </div>
 </section>
@@ -219,12 +214,12 @@
       <h2 class="title-l" id="measures-title">Шесть показателей, из которых складывается готовность.</h2>
     </div>
     <ul class="measures" data-stagger>
-      <li><i><svg class="icon" aria-hidden="true"><use href="#i-heart"/></svg></i><b>Пульс</b><span>покоя и ночью</span></li>
-      <li><i><svg class="icon" aria-hidden="true"><use href="#i-activity"/></svg></i><b>HRV</b><span>восстановление</span></li>
-      <li><i><svg class="icon" aria-hidden="true"><use href="#i-drop"/></svg></i><b>SpO₂</b><span>кислород в крови</span></li>
-      <li><i><svg class="icon" aria-hidden="true"><use href="#i-temp"/></svg></i><b>Температура</b><span>отклонение от нормы</span></li>
-      <li><i><svg class="icon" aria-hidden="true"><use href="#i-sleep"/></svg></i><b>Сон</b><span>длительность, пробуждения</span></li>
-      <li><i><svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg></i><b>Напоминание</b><span>вибрация к чек-ину</span></li>
+      <li class="mg mg-pulse"><i><svg class="icon" aria-hidden="true"><use href="#i-heart"/></svg></i><b>Пульс</b><span>покоя и ночью</span></li>
+      <li class="mg mg-hrv"><i><svg class="icon" aria-hidden="true"><use href="#i-activity"/></svg></i><b>HRV</b><span>восстановление</span></li>
+      <li class="mg mg-spo2"><i><svg class="icon" aria-hidden="true"><use href="#i-drop"/></svg></i><b>SpO₂</b><span>кислород в крови</span></li>
+      <li class="mg mg-temp"><i><svg class="icon" aria-hidden="true"><use href="#i-temp"/></svg></i><b>Температура</b><span>отклонение от нормы</span></li>
+      <li class="mg mg-sleep"><i><svg class="icon" aria-hidden="true"><use href="#i-sleep"/></svg></i><b>Сон</b><span>длительность, пробуждения</span></li>
+      <li class="mg mg-steps"><i><svg class="icon" aria-hidden="true"><use href="#i-chart"/></svg></i><b>Шаги</b><span>активность за день</span></li>
     </ul>
     <p class="measures-note">Работает и с Garmin, Polar, Oura, Whoop и Apple Watch, если команда их уже использует.</p>
   </div>
@@ -242,7 +237,7 @@
     <div class="shot-toast t2" aria-hidden="true"><i class="warn"><svg class="icon-sm"><use href="#i-activity"/></svg></i><span><b>HRV −15% к норме</b>Санжар Утепов · 3 дня подряд</span></div>
     <div class="shot" role="img" aria-label="Экран кабинета: список спортсменов с готовностью, сном, риском травмы и статусом">
       <div class="shot-side" aria-hidden="true">
-        <span class="s-brand"><svg viewBox="0 0 34 34"><rect width="34" height="34" rx="10" fill="url(#g-brand)"/><path d="M6 18h5l2.5-6 4 11 3-8 1.5 3H28" fill="none" stroke="#2a1606" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>AI Sports</span>
+        <span class="s-brand"><svg viewBox="0 0 34 34"><rect width="34" height="34" rx="10" fill="url(#g-brand)"/><path d="M6 18h5l2.5-6 4 11 3-8 1.5 3H28" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>AI Sports</span>
         <span class="s-i"><svg class="icon-sm"><use href="#i-grid"/></svg>Обзор команды</span>
         <span class="s-i on"><svg class="icon-sm"><use href="#i-users"/></svg>Спортсмены</span>
         <span class="s-i"><svg class="icon-sm"><use href="#i-twin"/></svg>Цифровой двойник</span>
@@ -433,7 +428,7 @@
       <div class="sbx-out">
         <div class="sbx-cards">
           <div class="sbx-card sbx-ready">
-            <svg class="sbx-ring" viewBox="0 0 120 120" aria-hidden="true"><defs><linearGradient id="sbxg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffd56e"/><stop offset="1" stop-color="#ff7a45"/></linearGradient></defs><circle class="sbx-ring-bg" cx="60" cy="60" r="50" pathLength="100"/><circle class="sbx-ring-fill" cx="60" cy="60" r="50" pathLength="100"/></svg>
+            <svg class="sbx-ring" viewBox="0 0 120 120" aria-hidden="true"><defs><linearGradient id="sbxg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1f35c8"/><stop offset="1" stop-color="#49e0be"/></linearGradient></defs><circle class="sbx-ring-bg" cx="60" cy="60" r="50" pathLength="100"/><circle class="sbx-ring-fill" cx="60" cy="60" r="50" pathLength="100"/></svg>
             <div class="sbx-ring-txt"><b data-o="ready">—</b><span>из 10</span></div>
             <div class="sbx-ready-meta">
               <h3>Готовность на завтра</h3>
@@ -536,22 +531,15 @@
             <div class="device-frame"><div class="device-screen"><div class="ios app-today">
               <div class="ios-status"><span>9:41</span><span class="ios-icons"><i class="ios-cell"></i><i class="ios-wifi"></i><i class="ios-batt"></i></span></div>
               <div class="at-body">
-                <div class="at-title">Сегодня</div>
-                <div class="at-hello">Доброе утро, Нуржан</div>
-                <div class="at-card at-ok"><i><svg><use href="#i-check"/></svg></i><span><b>Чек-ин отправлен</b><em>Готовность 8/10 · 07:12</em></span></div>
-                <div class="at-card at-night">
-                  <div class="at-row"><b>Прошлая ночь</b><em><i class="dot"></i>на связи</em></div>
-                  <div class="at-grid">
-                    <span><em>Пульс</em><b>51</b><small>уд/мин</small></span>
-                    <span><em>HRV</em><b>68</b><small>мс</small></span>
-                    <span><em>SpO₂</em><b>98</b><small>%</small></span>
-                    <span><em>Сон</em><b>7,6</b><small>ч</small></span>
-                    <span><em>Темп.</em><b>36,4</b><small>°C</small></span>
-                    <span><em>Заряд</em><b>82</b><small>%</small></span>
-                  </div>
+                <div class="at-top"><span><em>Пн, 28 декабря</em><b>Доброе утро</b></span><i class="at-pill"><svg><use href="#i-watch"/></svg>75%</i></div>
+                <div class="at-hero mg mg-readiness"><em>Готовность</em><b>78<small>/100</small></b><i>Можно тренироваться</i><span>Тренировка по плану</span></div>
+                <div class="at-two">
+                  <div class="at-tile"><i class="mg-ink"><svg><use href="#i-doc"/></svg></i><b>Чек-ин</b><em>1 минута</em></div>
+                  <div class="at-tile mg mg-ecg"><i><svg><use href="#i-activity"/></svg></i><b>ЭКГ и HRV</b><em>40 секунд</em></div>
                 </div>
+                <div class="at-three"><div class="mg mg-sleep"><b>7:20</b><em>Сон</em></div><div class="mg mg-pulse"><b>57</b><em>Пульс</em></div><div class="mg mg-hrv"><b>82</b><em>HRV</em></div></div>
               </div>
-              <div class="at-tabs"><span class="on"><svg><use href="#i-spark"/></svg>Сегодня</span><span><svg><use href="#i-check"/></svg>Чек-ин</span><span><svg><use href="#i-watch"/></svg>Браслет</span><span><svg><use href="#i-file"/></svg>История</span></div>
+              <div class="at-tabs"><span class="on"><svg><use href="#i-grid"/></svg>Сегодня</span><span><svg><use href="#i-chart"/></svg></span><span><svg><use href="#i-watch"/></svg></span><span><svg><use href="#i-users"/></svg></span></div>
             </div></div></div>
             <div class="device-stripe"></div><div class="device-header"></div><div class="device-sensors"></div><div class="device-btns"></div><div class="device-power"></div>
           </div>
