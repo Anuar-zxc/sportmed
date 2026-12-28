@@ -1,3 +1,5 @@
 ml/
 README.md
 .gitignore
+backend/
+deploy/

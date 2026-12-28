@@ -3,3 +3,6 @@ ml/out/
 __pycache__/
 *.pyc
 tests/artifacts/
+.venv/
+.pytest_cache/
+.ruff_cache/
